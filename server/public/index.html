@@ -117,9 +117,21 @@
       align-items: center;
       min-height: 28px;
     }
-    .part-pick { display: flex; align-items: center; padding: 2px 6px 3px; }
-    .part-pick input[list] {
-      width: 50%;
+    .meta-row .v.part-field-wrap {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 6px 3px;
+      min-width: 0;
+    }
+    .meta-row .part-field-input-wrap {
+      flex: 0 1 50%;
+      min-width: 0;
+      max-width: 100%;
+    }
+    .meta-row .part-field-input-wrap input[list] {
+      display: block;
+      width: 100%;
       min-width: 0;
       font-size: 13px;
       padding: 4px 6px;
@@ -127,24 +139,26 @@
       border: 1px solid #aab4c5;
       border-radius: 3px;
       background: #fff;
+    }
+    .meta-row .part-field-clear-btn {
+      flex: 0 0 auto;
+      padding: 3px 8px;
+      font-size: 11px;
+      line-height: 1.2;
+      cursor: pointer;
+      border: 1px solid #aab4c5;
+      border-radius: 3px;
+      background: #f4f6f9;
+      color: #334160;
+    }
+    .meta-row .part-field-clear-btn:hover {
+      background: #e8ecf2;
     }
     .meta-row:last-child { border-bottom: 0; }
     .meta-row .k { padding: 2px 4px 2px 6px; font-weight: 600; font-size: 12px; }
     .meta-row .c { text-align: center; }
     .meta-row .v { padding: 2px 6px; }
     .meta-row input { border: 0; width: 100%; font-size: 13px; padding: 2px 0; }
-    .meta-row .v.part-dd { display: flex; align-items: center; padding: 2px 6px 3px; }
-    .meta-row .v.part-dd input[list] {
-      width: 50%;
-      min-width: 0;
-      font-size: 13px;
-      padding: 4px 6px;
-      box-sizing: border-box;
-      border: 1px solid #aab4c5;
-      border-radius: 3px;
-      background: #fff;
-    }
-    .meta-row .v.part-pick { padding: 2px 6px 3px; }
     .meta-row .v.eff-ym {
       display: flex;
       align-items: center;
@@ -501,13 +515,19 @@
       <div class="header-col-meta">
         <div class="header-title-row"><h1>CHECK SHEET PRODUCTION</h1></div>
         <div class="meta-box">
-          <div class="meta-row"><div class="k">Part Name</div><div class="c">:</div><div class="v part-dd">
-            <input id="partNameSelect" list="partNameDatalist" autocomplete="off" />
-            <datalist id="partNameDatalist"></datalist>
+          <div class="meta-row"><div class="k">Part Name</div><div class="c">:</div><div class="v part-field-wrap part-dd">
+            <div class="part-field-input-wrap">
+              <input id="partNameSelect" list="partNameDatalist" autocomplete="off" aria-label="Part Name" />
+              <datalist id="partNameDatalist"></datalist>
+            </div>
+            <button type="button" id="clearPartNameBtn" class="part-field-clear-btn" title="Clear Part Name" aria-label="Clear Part Name">Clear</button>
           </div></div>
-          <div class="meta-row"><div class="k">Part No</div><div class="c">:</div><div class="v part-pick">
-            <input id="partNoSelect" list="partNoDatalist" autocomplete="off" />
-            <datalist id="partNoDatalist"></datalist>
+          <div class="meta-row"><div class="k">Part No</div><div class="c">:</div><div class="v part-field-wrap part-pick">
+            <div class="part-field-input-wrap">
+              <input id="partNoSelect" list="partNoDatalist" autocomplete="off" aria-label="Part No" />
+              <datalist id="partNoDatalist"></datalist>
+            </div>
+            <button type="button" id="clearPartNoBtn" class="part-field-clear-btn" title="Clear Part No" aria-label="Clear Part No">Clear</button>
           </div></div>
           <div class="meta-row"><div class="k">Eff date</div><div class="c">:</div><div class="v eff-ym"><select id="effYear" aria-label="Year (Gregorian)"></select><span class="eff-sep">/</span><select id="effMonth" aria-label="Month"></select><button type="button" id="loadSheetBtn">Load</button></div></div>
           <div class="meta-row"><div class="k">Rev No</div><div class="c">:</div><div class="v"><input id="revNo" /></div></div>
@@ -1407,9 +1427,11 @@
     }
 
     function syncPartSelectsFromPartNo(partNo) {
+      const pn = String(partNo || "").trim();
       syncingPartSelects = true;
-      document.getElementById("partNameSelect").value = state.partNameLabelByNo[partNo] || state.partNamesByNo[partNo] || partNo || "";
-      document.getElementById("partNoSelect").value = partNo;
+      document.getElementById("partNameSelect").value =
+        state.partNameLabelByNo[pn] || state.partNamesByNo[pn] || pn || "";
+      document.getElementById("partNoSelect").value = pn;
       syncingPartSelects = false;
       updateAdminMasterDataHref();
     }
@@ -1423,6 +1445,19 @@
       const pref = opts.filter((o) => String(o.label).toUpperCase().startsWith(val.toUpperCase()));
       if (pref.length === 1) return pref[0].partNo;
       return "";
+    }
+
+    function clearPartPickers() {
+      syncingPartSelects = true;
+      document.getElementById("partNameSelect").value = "";
+      document.getElementById("partNoSelect").value = "";
+      syncingPartSelects = false;
+      state.editingHeaderId = null;
+      if (state.references) state.references.customerAbbrev = null;
+      const hel = document.getElementById("headerCustomerAbbrev");
+      if (hel) hel.textContent = "";
+      clearLoadedSheetView("");
+      updateAdminMasterDataHref();
     }
 
     function normalizePartNoKey(s) {
@@ -1464,35 +1499,39 @@
       const nameInput = document.getElementById("partNameSelect");
       const nameDl = document.getElementById("partNameDatalist");
       const noInput = document.getElementById("partNoSelect");
-      const dl = document.getElementById("partNoDatalist");
-      if (nameInput) nameInput.value = "";
-      nameDl && nameDl.replaceChildren();
+      const noDl = document.getElementById("partNoDatalist");
+      const rows = Array.isArray(parts) ? parts : [];
       state.partNoOptions = [];
       state.partNameOptions = [];
       state.partNameLabelByNo = {};
+      state.partNamesByNo = {};
+      if (nameInput) nameInput.value = "";
       if (noInput) noInput.value = "";
-      dl && dl.replaceChildren();
+      if (nameDl) nameDl.replaceChildren();
+      if (noDl) noDl.replaceChildren();
+
       const nameCounts = {};
-      for (const p of parts) {
+      for (const p of rows) {
         nameCounts[p.partName] = (nameCounts[p.partName] || 0) + 1;
       }
-      for (const p of parts) {
-        state.partNamesByNo[p.partNo] = p.partName;
+      for (const p of rows) {
+        const partNo = String(p.partNo || "").trim();
+        if (!partNo) continue;
+        state.partNamesByNo[partNo] = p.partName;
         const nameLabel =
-          nameCounts[p.partName] > 1 ? `${p.partName} (${p.partNo})` : p.partName;
-        state.partNameLabelByNo[p.partNo] = nameLabel;
-        state.partNameOptions.push({ label: nameLabel, partNo: p.partNo });
+          nameCounts[p.partName] > 1 ? `${p.partName} (${partNo})` : p.partName;
+        state.partNameLabelByNo[partNo] = nameLabel;
+        state.partNameOptions.push({ label: nameLabel, partNo });
+        state.partNoOptions.push(partNo);
         if (nameDl) {
           const n = document.createElement("option");
           n.value = nameLabel;
           nameDl.appendChild(n);
         }
-        state.partNoOptions.push(p.partNo);
-
-        if (dl) {
+        if (noDl) {
           const d = document.createElement("option");
-          d.value = p.partNo;
-          dl.appendChild(d);
+          d.value = partNo;
+          noDl.appendChild(d);
         }
       }
     }
@@ -1987,6 +2026,8 @@
     }
 
     document.getElementById("format").onchange = loadPartOptions;
+    document.getElementById("clearPartNameBtn").onclick = () => clearPartPickers();
+    document.getElementById("clearPartNoBtn").onclick = () => clearPartPickers();
     document.getElementById("partNameSelect").onchange = () => {
       if (syncingPartSelects) return;
       state.editingHeaderId = null;

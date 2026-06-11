@@ -1,0 +1,100 @@
+(10/Mei)
+(1) Jalankan sql/333_pic_master.sql (untuk membuat PIC master)
+
+(2) Update file berikutnya
+server/public/admin.html
+server/public/daily-check-history.html
+server/public/index.html
+server/src/adminRoutes.js
+server/src/app.js
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+(1) SQL Server
+Jalankan script di Management Studio
+
+■■■■■■■
+create_12_tables_customer.sql
+
+Ganti DB Name @TargetDb (1 row)
+ex：Jika DB name hanafirst
+N'QCCHECK' → N'hanafirst'
+■■■■■■■
+
+
+■■■■■■■
+insert_12_tables_customer.sql
+
+Ganti DB Name @TargetDb (2 rows)
+ex：Jika DB name  hanafirst
+N'QCCHECK' → N'hanafirst'
+USE [QCCHECK]; → USE [hanafirst];
+■■■■■■■
+
+
+(2) Copy folder
+QCCHECK/server
+              /start_app.bat
+              /stop_app.bat
+              /create_12_tables_customer.sql
+              /insert_12_tables_customer.sql
+
+(3) Install node.js
+cd server
+npm ci --omit=dev
+
+(4) Ganti setting（.env）
+server/.env (ada sample .env.example)
+
+PORT … 待受ポート（未設定時は 3000）。
+DB_SERVER … ホスト名。名前付きインスタンスなら HOST\INSTANCE 形式（db.js で \ より前がホスト、後ろがインスタンス名）。
+DB_PORT … 固定ポート接続なら設定（設定時はインスタンス名は使わない実装）。
+DB_DATABASE / DB_USER / DB_PASSWORD … 客先の接続情報。
+本番では .env をリポジトリに含めず、強いパスワードと専用 DB ユーザを使う。 サンプル .env の値はそのまま使わない。
+
+(5) Run
+cd server
+npm start
+
+Sudah ada batch file start_app.bat
+
+
+常駐化の例: Windows なら NSSM / PM2 / タスクスケジューラ、Linux なら systemd や PM2。クラッシュ時の再起動ポリシーを付けると安全です。
+
+(6) Set start_app.bat di Task scheduler
+
+(7) URL
+http://server:PORT/ 
+
+(8) Setting IIS supaya tidak muncul PORT
+
+1. Install
+URL Rewrite
+Application Request Routing (ARR) 3.0
+（Microsoft Web Platform Installer が使える環境ならそれが早いです）
+
+2. IIS manager
+Server node (top) - Application Request Routing Cache
+Proxy Settings...(sebelah kanan)- Enable proxy をON
+Apply
+
+3 Make rule URL Rewrite（reverse proxy）
+Di site
+
+URL Rewrite
+Add Rule(s)... → Reverse Proxy
+Inbound Rules の転送先に
+http://localhost:3000
+「ルール作成しますか？」に Yes
+これで http://サーバー/ へのアクセスが Node に転送されます。
