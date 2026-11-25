@@ -4,6 +4,8 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>QC Check — Monthly History</title>
+  <link rel="stylesheet" href="/assets/app-nav.css" />
+  <link rel="stylesheet" href="/assets/pic-session.css" />
   <style>
     :root {
       --bg: #f4f7fb;
@@ -212,7 +214,7 @@
     @media (max-width: 900px) { .brand-logo { height: 36px; } }
   </style>
 </head>
-<body>
+<body data-pic-login-required="true" class="pic-login-pending">
   <div class="app-shell">
     <div class="hero">
       <div class="brand-row">
@@ -222,13 +224,7 @@
             <h1>Monthly History</h1>
           </div>
         </div>
-        <p class="sub">
-          <a href="/">CHECK SHEET PROD</a>
-          <span aria-hidden="true"> · </span>
-          <strong>Monthly History</strong>
-          <span aria-hidden="true"> · </span>
-          <a href="/admin.html">Master Data</a>
-        </p>
+        <p class="sub"><span data-app-nav data-nav-current="history"></span></p>
       </div>
     </div>
 
@@ -281,6 +277,8 @@
   </div>
 
   <script src="/vendor/xlsx.js"></script>
+  <script src="/assets/pic-session.js"></script>
+  <script src="/assets/app-nav.js"></script>
   <script>
     const ROWS_PER_RECORD = 3;
     /** Avoid 304 on API GETs — fetch().ok is false for 304, so loaders would skip bodies. */
@@ -373,18 +371,39 @@
       return "";
     }
 
+    const DEFAULT_SHEET_TIME = "07:00";
+
+    function isBlankTime(v) {
+      return v == null || String(v).trim() === "";
+    }
+
+    /** Non-blank time that is not the display-only default (07:00). */
+    function isNonDefaultSheetTime(v) {
+      if (isBlankTime(v)) return false;
+      const t = fmtSheetTime(v) || String(v).trim();
+      if (!t) return false;
+      const hm = t.length >= 5 ? t.slice(0, 5) : t;
+      return hm !== DEFAULT_SHEET_TIME;
+    }
+
+    function hasEnteredSheetTime(v) {
+      const t = fmtSheetTime(v) || String(v || "").trim();
+      return !!t;
+    }
+
     function rowNumericOrTextFilled(v) {
       if (v == null) return false;
       if (typeof v === "number") return Number.isFinite(v);
       return String(v).trim() !== "";
     }
 
-    /** Match Check Sheet: any field that indicates the operator entered line data (not only checks / date). */
+    /** Match Check Sheet: real entered data (07:00 alone on an empty row is not enough). */
     function rowHasLineData(sr) {
       if (!sr) return false;
       const ck = checksObjectFromRow(sr);
       if (fmtSheetDate(sr.workDate)) return true;
-      if (fmtSheetTime(sr.startTime) || fmtSheetTime(sr.finishTime)) return true;
+      if (isNonDefaultSheetTime(sr.startTime) || isNonDefaultSheetTime(sr.finishTime)) return true;
+      if (hasEnteredSheetTime(sr.startTime) && hasEnteredSheetTime(sr.finishTime)) return true;
       if (rowNumericOrTextFilled(sr.qty) || rowNumericOrTextFilled(sr.okCount) || rowNumericOrTextFilled(sr.ngCount)) return true;
       if (sr.machineNo != null && String(sr.machineNo).trim() !== "") return true;
       if (sr.pic != null && String(sr.pic).trim() !== "") return true;
@@ -479,11 +498,17 @@
     }
 
     function pickChunkTimes(chunk) {
-      const s0 = chunk[0] ? fmtSheetTime(chunk[0].startTime) : "";
-      const s1 = chunk[1] ? fmtSheetTime(chunk[1].startTime) : "";
-      const f0 = chunk[0] ? fmtSheetTime(chunk[0].finishTime) : "";
-      const f1 = chunk[1] ? fmtSheetTime(chunk[1].finishTime) : "";
-      const f2 = chunk[2] ? fmtSheetTime(chunk[2].finishTime) : "";
+      const pick = (row, key) => {
+        const t = row ? fmtSheetTime(row[key]) : "";
+        if (!t) return "";
+        // Show saved times as-is, including intentional 07:00.
+        return t.length >= 5 ? t.slice(0, 5) : t;
+      };
+      const s0 = pick(chunk[0], "startTime");
+      const s1 = pick(chunk[1], "startTime");
+      const f0 = pick(chunk[0], "finishTime");
+      const f1 = pick(chunk[1], "finishTime");
+      const f2 = pick(chunk[2], "finishTime");
       return { start: s0 || s1 || "", finish: f2 || f1 || f0 || "" };
     }
 
@@ -552,13 +577,17 @@
       return map;
     }
 
-    /** @returns {Map<string, Map<string, Map<string, object>>>} machine -> part -> dateIso -> cell */
-    function buildMachineDayLines(processRows, y, m, partLabel, processName, pointChecks) {
+    /**
+     * @returns {Map<string, Array<{ partKey: string, byDay: Map<string, object> }>>}
+     * machine -> record lines (one Check Sheet record / chunk per line)
+     */
+    function buildMachineDayLines(processRows, y, m, partLabel, processName, pointChecks, headerId) {
       const partKey = String(partLabel || "").trim() || "—";
       const rules = getCheckRulesFromRefs(pointChecks || [], processName);
       const sorted = [...(processRows || [])].sort((a, b) => (Number(a.rowNo) || 0) - (Number(b.rowNo) || 0));
       const chunks = chunkRows(sorted);
       const out = new Map();
+      const hid = headerId != null && String(headerId).trim() !== "" ? String(headerId).trim() : "";
 
       for (const chunk of chunks) {
         if (!recordHasData(chunk)) continue;
@@ -571,10 +600,8 @@
             break;
           }
         }
-        /* No work date in this calendar month: still show under day 1 (sheet is for eff month y/m). */
-        if (!wd && recordHasData(chunk)) {
-          wd = monthDateIso(y, m, 1);
-        }
+        // Do not invent day-1 for undated rows — that made phantom "Aug 1" cells
+        // whose Part No link opens the real sheet (often a later work date).
         if (!wd || wd.slice(0, 7) !== ymKey(y, m)) continue;
 
         const machine = (head.machineNo != null && String(head.machineNo).trim() !== "")
@@ -583,13 +610,9 @@
 
         const { start, finish } = pickChunkTimes(chunk);
 
-        if (!out.has(machine)) out.set(machine, new Map());
-        const byPart = out.get(machine);
-        if (!byPart.has(partKey)) byPart.set(partKey, new Map());
-        const byDay = byPart.get(partKey);
-
         const cell = {
           item: partKey,
+          headerId: hid,
           jumpProcessName: String(processName || "").trim(),
           start,
           finish,
@@ -597,7 +620,11 @@
           d2: computeLineOxMark(chunk[1] || {}, rules),
           d3: computeLineOxMark(chunk[2] || {}, rules)
         };
+
+        if (!out.has(machine)) out.set(machine, []);
+        const byDay = new Map();
         byDay.set(wd, cell);
+        out.get(machine).push({ partKey, byDay });
       }
       return out;
     }
@@ -640,7 +667,7 @@
 
     function resolvePartNoInput(raw) {
       const val = String(raw || "").trim();
-      if (!val) return "";
+      if (!val || /^all$/i.test(val)) return "";
       const opts = Array.isArray(dchPartPick.partNoOptions) ? dchPartPick.partNoOptions : [];
       if (opts.length === 0) return "";
 
@@ -756,29 +783,37 @@
       return "";
     }
 
+    /** Merge record-lines: keep every Check Sheet record (do not overwrite same day). */
     function mergeNestedMachinePartDay(into, from) {
-      for (const [machine, partMap] of from) {
-        if (!into.has(machine)) into.set(machine, new Map());
-        const im = into.get(machine);
-        for (const [part, dayMap] of partMap) {
-          if (!im.has(part)) im.set(part, new Map());
-          const idays = im.get(part);
-          for (const [day, cell] of dayMap) {
-            const prev = idays.get(day);
-            if (!prev) {
-              idays.set(day, cell);
-              continue;
-            }
-            const pPrev = String(prev.jumpProcessName || "").trim();
-            const pNew = String(cell.jumpProcessName || "").trim();
-            let jump = pNew || pPrev;
-            if (pPrev && pNew && pPrev.toUpperCase() !== pNew.toUpperCase()) {
-              jump = "";
-            }
-            idays.set(day, { ...cell, jumpProcessName: jump });
+      for (const [machine, lines] of from) {
+        if (!into.has(machine)) into.set(machine, []);
+        const dest = into.get(machine);
+        for (const line of lines || []) {
+          if (!line || !line.byDay) continue;
+          dest.push({
+            partKey: String(line.partKey || "").trim() || "—",
+            byDay: new Map(line.byDay)
+          });
+        }
+      }
+    }
+
+    function lineSortKey(line) {
+      const part = String(line && line.partKey ? line.partKey : "");
+      let firstDay = "9999-99-99";
+      let start = "99:99";
+      if (line && line.byDay) {
+        for (const [day, cell] of line.byDay) {
+          if (String(day) < firstDay) {
+            firstDay = String(day);
+            start = String((cell && cell.start) || "99:99");
+          } else if (String(day) === firstDay) {
+            const s = String((cell && cell.start) || "99:99");
+            if (s < start) start = s;
           }
         }
       }
+      return `${part}\0${firstDay}\0${start}`;
     }
 
     function findProcessByNameNorm(detail, targetNorm) {
@@ -787,67 +822,129 @@
       );
     }
 
-    async function fetchPartsWithSheetsForMonth(formatId, effDate) {
-      const pr = await fetch(
+    async function fetchHistoryMonthBundleLegacy(formatId, effDate) {
+      let partNos = [];
+      const partsRes = await fetch(
         `/api/checksheets/parts-for-month?formatId=${encodeURIComponent(formatId)}&effDate=${encodeURIComponent(effDate)}`,
         FETCH_NO_CACHE
       );
-      if (!pr.ok) throw new Error("Failed to load parts with sheets for month.");
-      return pr.json();
+      if (partsRes.ok) {
+        const rows = await partsRes.json().catch(() => []);
+        partNos = (Array.isArray(rows) ? rows : [])
+          .map((r) => String(r.partNo || "").trim())
+          .filter(Boolean);
+      } else {
+        // Older servers without parts-for-month: scan catalog parts (for-month 404 = skip).
+        const catRes = await fetch(`/api/formats/${encodeURIComponent(formatId)}/parts`, FETCH_NO_CACHE);
+        const cat = catRes.ok ? await catRes.json().catch(() => []) : [];
+        partNos = (Array.isArray(cat) ? cat : [])
+          .map((p) => String(p.partNo || "").trim())
+          .filter(Boolean);
+      }
+
+      const sheets = [];
+      const pointChecksByPart = {};
+      const concurrency = 6;
+      for (let i = 0; i < partNos.length; i += concurrency) {
+        const slice = partNos.slice(i, i + concurrency);
+        await Promise.all(
+          slice.map(async (partNo) => {
+            const sheetRes = await fetch(
+              `/api/checksheets/for-month?formatId=${encodeURIComponent(formatId)}&partNo=${encodeURIComponent(partNo)}&effDate=${encodeURIComponent(effDate)}`,
+              FETCH_NO_CACHE
+            );
+            if (!sheetRes.ok) return;
+            const detail = await sheetRes.json().catch(() => null);
+            if (!detail) return;
+            sheets.push(detail);
+            const pcs = await fetchPointChecks(formatId, partNo);
+            const key = normalizePartNoKey(partNo) || partNo.toUpperCase();
+            pointChecksByPart[key] = pcs;
+          })
+        );
+      }
+      return { sheets, pointChecksByPart, partCount: sheets.length };
+    }
+
+    async function fetchHistoryMonthBundle(formatId, effDate) {
+      const res = await fetch(
+        `/api/checksheets/history-month?formatId=${encodeURIComponent(formatId)}&effDate=${encodeURIComponent(effDate)}`,
+        FETCH_NO_CACHE
+      );
+      if (res.ok) return res.json();
+
+      const data = await res.json().catch(() => ({}));
+      const msg = String((data && data.message) || "");
+      // Production mismatch: new UI calls history-month, but old server routes it to
+      // GET /api/checksheets/:headerId → { message: "not found" }.
+      const looksLikeMissingRoute =
+        res.status === 404 ||
+        /^not found/i.test(msg) ||
+        /invalid headerId/i.test(msg);
+      if (looksLikeMissingRoute) {
+        return fetchHistoryMonthBundleLegacy(formatId, effDate);
+      }
+      throw new Error(msg || `Failed to load monthly history (${res.status})`);
+    }
+
+    function pointCheckMapFromBundle(bundle) {
+      const map = new Map();
+      const src = (bundle && bundle.pointChecksByPart) || {};
+      for (const [partNo, list] of Object.entries(src)) {
+        const key = normalizePartNoKey(partNo) || String(partNo).toUpperCase();
+        map.set(key, Array.isArray(list) ? list : []);
+      }
+      return map;
     }
 
     async function buildMergedHistoryForProcessName(formatId, effDate, targetNorm, y, m) {
-      const parts = await fetchPartsWithSheetsForMonth(formatId, effDate);
-      const pchMap = await prefetchPointChecksByPart(formatId, parts);
+      const bundle = await fetchHistoryMonthBundle(formatId, effDate);
+      const pchMap = pointCheckMapFromBundle(bundle);
       const merged = new Map();
-      const tasks = (parts || []).map(async (row) => {
-        const pno = String(row.partNo || "").trim();
-        if (!pno) return;
-        const res = await fetch(
-          `/api/checksheets/for-month?formatId=${encodeURIComponent(formatId)}&partNo=${encodeURIComponent(pno)}&effDate=${encodeURIComponent(effDate)}`,
-          FETCH_NO_CACHE
-        );
-        if (res.status === 404) return;
-        if (!res.ok) return;
-        const detail = await res.json();
+      for (const detail of bundle.sheets || []) {
         const proc = findProcessByNameNorm(detail, targetNorm);
-        if (!proc || !Array.isArray(proc.rows)) return;
-        const partNoForItem = String(detail.partNo || pno).trim();
-        const pointChecks = pchMap.get(pno.toUpperCase()) || [];
-        const block = buildMachineDayLines(proc.rows, y, m, partNoForItem, proc.processName, pointChecks);
+        if (!proc || !Array.isArray(proc.rows)) continue;
+        const partNoForItem = String(detail.partNo || "").trim();
+        const pointChecks = pchMap.get(normalizePartNoKey(partNoForItem)) || [];
+        const block = buildMachineDayLines(
+          proc.rows,
+          y,
+          m,
+          partNoForItem,
+          proc.processName,
+          pointChecks,
+          detail.headerId
+        );
         mergeNestedMachinePartDay(merged, block);
-      });
-      await Promise.all(tasks);
+      }
       return merged;
     }
 
     async function buildMergedHistoryAllPartsAllProcesses(formatId, effDate, y, m) {
-      const parts = await fetchPartsWithSheetsForMonth(formatId, effDate);
-      const pchMap = await prefetchPointChecksByPart(formatId, parts);
+      const bundle = await fetchHistoryMonthBundle(formatId, effDate);
+      const pchMap = pointCheckMapFromBundle(bundle);
       const merged = new Map();
-      const tasks = (parts || []).map(async (row) => {
-        const pno = String(row.partNo || "").trim();
-        if (!pno) return;
-        const res = await fetch(
-          `/api/checksheets/for-month?formatId=${encodeURIComponent(formatId)}&partNo=${encodeURIComponent(pno)}&effDate=${encodeURIComponent(effDate)}`,
-          FETCH_NO_CACHE
-        );
-        if (res.status === 404) return;
-        if (!res.ok) return;
-        const detail = await res.json();
-        const partNoForItem = String(detail.partNo || pno).trim();
-        const pointChecks = pchMap.get(pno.toUpperCase()) || [];
+      for (const detail of bundle.sheets || []) {
+        const partNoForItem = String(detail.partNo || "").trim();
+        const pointChecks = pchMap.get(normalizePartNoKey(partNoForItem)) || [];
         for (const proc of detail.processes || []) {
           if (!proc || !Array.isArray(proc.rows)) continue;
-          const block = buildMachineDayLines(proc.rows, y, m, partNoForItem, proc.processName, pointChecks);
+          const block = buildMachineDayLines(
+            proc.rows,
+            y,
+            m,
+            partNoForItem,
+            proc.processName,
+            pointChecks,
+            detail.headerId
+          );
           mergeNestedMachinePartDay(merged, block);
         }
-      });
-      await Promise.all(tasks);
+      }
       return merged;
     }
 
-    function entryUrlForPart(formatId, y, m, partNoRaw, processNameOpt) {
+    function entryUrlForPart(formatId, y, m, partNoRaw, processNameOpt, headerIdOpt, workDateOpt) {
       const partNo = String(partNoRaw || "").trim();
       if (!partNo || !formatId) return "";
       const q = new URLSearchParams({
@@ -859,13 +956,17 @@
       });
       const proc = String(processNameOpt || "").trim();
       if (proc) q.set("processName", proc);
-      return `./index.html?${q.toString()}`;
+      const hid = String(headerIdOpt || "").trim();
+      if (hid) q.set("headerId", hid);
+      const wd = String(workDateOpt || "").trim();
+      if (/^\d{4}-\d{2}-\d{2}$/.test(wd)) q.set("workDate", wd);
+      return `/?${q.toString()}`;
     }
 
-    function partNoCellHtml(formatId, y, m, item, jumpProcessName) {
+    function partNoCellHtml(formatId, y, m, item, jumpProcessName, headerId, workDate) {
       const raw = String(item || "").trim();
       if (!raw) return "<td></td>";
-      const href = entryUrlForPart(formatId, y, m, raw, jumpProcessName);
+      const href = entryUrlForPart(formatId, y, m, raw, jumpProcessName, headerId, workDate);
       if (!href) return `<td>${escapeHtml(raw)}</td>`;
       return `<td><a class="dch-part-link" href="${escapeHtml(href)}">${escapeHtml(raw)}</a></td>`;
     }
@@ -906,7 +1007,7 @@
       return na.localeCompare(nb, "en");
     }
 
-    /** @param nestedMap Map<machine, Map<part, Map<dayIso, cell>>> */
+    /** @param nestedMap Map<machine, Array<{ partKey, byDay: Map<dayIso, cell> }>> */
     /** @param orderByNo Map<string, number> | null */
     function renderTable(y, m, nestedMap, formatId, orderByNo) {
       const machines = [...nestedMap.keys()].sort((a, b) => compareMachineNoForHistory(a, b, orderByNo));
@@ -940,23 +1041,23 @@
 
       let body = "";
       for (const machine of machines) {
-        const partMap = nestedMap.get(machine);
-        const parts = [...partMap.keys()].sort((a, b) => a.localeCompare(b, "en"));
-        if (parts.length === 0) continue;
-        parts.forEach((part, slot) => {
+        const lines = [...(nestedMap.get(machine) || [])].sort((a, b) =>
+          lineSortKey(a).localeCompare(lineSortKey(b), "en")
+        );
+        if (lines.length === 0) continue;
+        lines.forEach((line, slot) => {
           body += "<tr>";
           if (slot === 0) {
-            body += `<th class="machine-col" rowspan="${parts.length}">${escapeHtml(machine)}</th>`;
+            body += `<th class="machine-col" rowspan="${lines.length}">${escapeHtml(machine)}</th>`;
           }
           for (const iso of days) {
-            const dayMap = partMap.get(part);
-            const L = dayMap && dayMap.get(iso);
+            const L = line.byDay && line.byDay.get(iso);
             if (!L) {
               body += `<td colspan="6" class="empty-day"></td>`;
             } else {
-              const oxClass = (m) => (m === "X" ? "cell-ng" : m === "〇" ? "cell-ok" : "");
+              const oxClass = (mark) => (mark === "X" ? "cell-ng" : mark === "〇" ? "cell-ok" : "");
               body += `
-                ${partNoCellHtml(formatId, y, m, L.item, L.jumpProcessName)}
+                ${partNoCellHtml(formatId, y, m, L.item, L.jumpProcessName, L.headerId, iso)}
                 <td>${escapeHtml(L.start)}</td>
                 <td>${escapeHtml(L.finish)}</td>
                 <td class="${oxClass(L.d1)}">${escapeHtml(L.d1)}</td>
@@ -985,10 +1086,17 @@
     async function loadParts(formatId) {
       fillDailyCheckPartPickers([]);
       if (!formatId) return;
-      const res = await fetch(`/api/formats/${formatId}/parts`, FETCH_NO_CACHE);
-      if (!res.ok) return;
-      const data = await res.json();
-      fillDailyCheckPartPickers(Array.isArray(data) ? data : []);
+      try {
+        const res = await fetch(`/api/formats/${formatId}/parts`, {
+          ...FETCH_NO_CACHE,
+          signal: AbortSignal.timeout(20000)
+        });
+        if (!res.ok) return;
+        const data = await res.json();
+        fillDailyCheckPartPickers(Array.isArray(data) ? data : []);
+      } catch (_e) {
+        fillDailyCheckPartPickers([]);
+      }
     }
 
     async function loadProcesses(formatId, partNoRaw) {
@@ -997,72 +1105,87 @@
       dchProcessFetchOk = false;
       dchProcessRows = [];
       dchProcessAllOptions = [];
-      if (procInput) procInput.value = "";
       if (procDl) procDl.replaceChildren();
       if (!formatId) {
         dchProcessFetchOk = true;
+        if (procInput && !String(procInput.value || "").trim()) procInput.value = "";
         return;
       }
 
-      const partCanon = resolvePartNoInput(String(partNoRaw || "").trim());
-      const q = partCanon ? `?partNo=${encodeURIComponent(partCanon)}` : "";
-      const res = await fetch(`/api/formats/${formatId}/processes${q}`, FETCH_NO_CACHE);
-      if (!res.ok) {
-        if (procDl) {
-          procDl.replaceChildren();
+      try {
+        const partCanon = resolvePartNoInput(String(partNoRaw || "").trim());
+        const q = partCanon ? `?partNo=${encodeURIComponent(partCanon)}` : "";
+        const res = await fetch(`/api/formats/${formatId}/processes${q}`, {
+          ...FETCH_NO_CACHE,
+          signal: AbortSignal.timeout(20000)
+        });
+        if (!res.ok) {
+          if (procDl) {
+            const ao = document.createElement("option");
+            ao.value = "";
+            ao.label = "ALL";
+            procDl.appendChild(ao);
+          }
+          return;
+        }
+
+        const data = await res.json();
+        const rows = [...(data || [])].sort((a, b) => {
+          const pa = String(a.partNo || "").localeCompare(String(b.partNo || ""), "en");
+          if (pa !== 0) return pa;
+          return (a.displayOrder || 0) - (b.displayOrder || 0);
+        });
+
+        const allOpt = document.createElement("option");
+        allOpt.value = "";
+        allOpt.label = "ALL";
+        if (procDl) procDl.appendChild(allOpt);
+
+        if (partCanon) {
+          dchProcessRows = rows.map((p) => ({
+            processMasterId: p.processMasterId,
+            processName: String(p.processName || "").trim(),
+            partNo: String(p.partNo || "").trim()
+          }));
+          for (const p of dchProcessRows) {
+            if (!p.processName) continue;
+            const o = document.createElement("option");
+            o.value = p.processName;
+            o.label = p.partNo ? `${p.processName}` : p.processName;
+            if (procDl) procDl.appendChild(o);
+          }
+        } else {
+          dchProcessRows = [];
+          const byNorm = new Map();
+          for (const p of rows) {
+            const raw = String(p.processName || "").trim();
+            if (!raw) continue;
+            const k = raw.toUpperCase();
+            if (!byNorm.has(k)) byNorm.set(k, raw);
+          }
+          const names = [...byNorm.keys()].sort().map((k) => byNorm.get(k));
+          for (const name of names) {
+            dchProcessAllOptions.push({ value: name, label: name });
+            const o = document.createElement("option");
+            o.value = name;
+            o.label = name;
+            if (procDl) procDl.appendChild(o);
+          }
+        }
+
+        if (procInput) {
+          const cur = String(procInput.value || "").trim();
+          if (!cur || /^all$/i.test(cur)) procInput.value = "";
+        }
+      } catch (_e) {
+        if (procDl && !procDl.children.length) {
           const ao = document.createElement("option");
           ao.value = "";
           ao.label = "ALL";
           procDl.appendChild(ao);
         }
+      } finally {
         dchProcessFetchOk = true;
-        return;
-      }
-
-      dchProcessFetchOk = true;
-      const data = await res.json();
-      const rows = [...(data || [])].sort((a, b) => {
-        const pa = String(a.partNo || "").localeCompare(String(b.partNo || ""), "en");
-        if (pa !== 0) return pa;
-        return (a.displayOrder || 0) - (b.displayOrder || 0);
-      });
-
-      const allOpt = document.createElement("option");
-      allOpt.value = "";
-      allOpt.label = "ALL";
-      if (procDl) procDl.appendChild(allOpt);
-
-      if (partCanon) {
-        dchProcessRows = rows.map((p) => ({
-          processMasterId: p.processMasterId,
-          processName: String(p.processName || "").trim(),
-          partNo: String(p.partNo || "").trim()
-        }));
-        for (const p of dchProcessRows) {
-          if (!p.processName) continue;
-          const o = document.createElement("option");
-          o.value = p.processName;
-          o.label = p.partNo ? `${p.processName}` : p.processName;
-          if (procDl) procDl.appendChild(o);
-        }
-        return;
-      }
-
-      dchProcessRows = [];
-      const byNorm = new Map();
-      for (const p of rows) {
-        const raw = String(p.processName || "").trim();
-        if (!raw) continue;
-        const k = raw.toUpperCase();
-        if (!byNorm.has(k)) byNorm.set(k, raw);
-      }
-      const names = [...byNorm.keys()].sort().map((k) => byNorm.get(k));
-      for (const name of names) {
-        dchProcessAllOptions.push({ value: name, label: name });
-        const o = document.createElement("option");
-        o.value = name;
-        o.label = name;
-        if (procDl) procDl.appendChild(o);
       }
     }
 
@@ -1127,7 +1250,7 @@
       const host = document.getElementById("tableHost");
       const titleEl = document.getElementById("titleMonth");
       errEl.textContent = "";
-      host.innerHTML = "";
+      host.innerHTML = "<p class=\"muted\" style=\"padding:12px;margin:0;\">Loading…</p>";
       titleEl.textContent = "";
       updateExportButtonState();
 
@@ -1149,10 +1272,16 @@
         dchProcessAllOptions.some((o) => String(o.value || "").trim().toUpperCase() === procValUp);
 
       if (!formatId) {
+        host.innerHTML = "";
         errEl.textContent = "Select a format.";
         return;
       }
       if (!dchProcessFetchOk) {
+        const partRaw = document.getElementById("partNo").value;
+        await loadProcesses(formatId, partRaw);
+      }
+      if (!dchProcessFetchOk) {
+        host.innerHTML = "";
         errEl.textContent = "No process list could be loaded.";
         return;
       }
@@ -1162,13 +1291,18 @@
 
       try {
         const machineOrderByNo = await loadMachineOrderMap();
+        const fail = (msg) => {
+          errEl.textContent = msg;
+          host.innerHTML = "";
+        };
 
         if (!partNoFilter && processIsAll) {
           titleEl.textContent = `${mt} — All parts · All processes (by machine)`;
           const machineDayMap = await buildMergedHistoryAllPartsAllProcesses(formatId, effDate, y, m);
           if (machineDayMap.size === 0) {
-            errEl.textContent =
-              "No rows matched: no saved checksheets for this format and month, or no displayable line data (work date, machine, qty, checks, etc.) on those sheets.";
+            fail(
+              "No rows matched: no saved checksheets for this format and month, or no displayable line data (work date, machine, qty, checks, etc.) on those sheets."
+            );
             return;
           }
           host.innerHTML = renderTable(y, m, machineDayMap, formatId, machineOrderByNo);
@@ -1182,11 +1316,11 @@
             FETCH_NO_CACHE
           );
           if (sheetRes.status === 404) {
-            errEl.textContent = "No saved sheet for this part and month. Load and save it on the entry screen first.";
+            fail("No saved sheet for this part and month. Load and save it on the entry screen first.");
             return;
           }
           if (!sheetRes.ok) {
-            errEl.textContent = `Sheet request failed (${sheetRes.status})`;
+            fail(`Sheet request failed (${sheetRes.status})`);
             return;
           }
           const detail = await sheetRes.json();
@@ -1197,11 +1331,19 @@
             if (!proc || !Array.isArray(proc.rows)) continue;
             mergeNestedMachinePartDay(
               merged,
-              buildMachineDayLines(proc.rows, y, m, partNoForItem, proc.processName, pointChecks)
+              buildMachineDayLines(
+                proc.rows,
+                y,
+                m,
+                partNoForItem,
+                proc.processName,
+                pointChecks,
+                detail.headerId
+              )
             );
           }
           if (merged.size === 0) {
-            errEl.textContent = "This sheet has no displayable history rows.";
+            fail("This sheet has no displayable history rows.");
             return;
           }
           host.innerHTML = renderTable(y, m, merged, formatId, machineOrderByNo);
@@ -1213,8 +1355,9 @@
           titleEl.textContent = `${mt} — All parts · ${procLabel} (by process name · by machine)`;
           const machineDayMap = await buildMergedHistoryForProcessName(formatId, effDate, targetNorm, y, m);
           if (machineDayMap.size === 0) {
-            errEl.textContent =
-              "No rows matched across parts (no sheets, process name mismatch, or no date / machine / check data).";
+            fail(
+              "No rows matched across parts (no sheets, process name mismatch, or no date / machine / check data)."
+            );
             return;
           }
           host.innerHTML = renderTable(y, m, machineDayMap, formatId, machineOrderByNo);
@@ -1223,12 +1366,12 @@
 
         const procId = Number(procVal);
         if (!Number.isFinite(procId) || procId < 1) {
-          errEl.textContent = "Invalid process selection.";
+          fail("Invalid process selection.");
           return;
         }
         const partNoForSheet = partNoFilter;
         if (!partNoForSheet) {
-          errEl.textContent = "Select a part, or with Part ALL choose a process name.";
+          fail("Select a part, or with Part ALL choose a process name.");
           return;
         }
 
@@ -1240,11 +1383,11 @@
         );
 
         if (sheetRes.status === 404) {
-          errEl.textContent = "No saved sheet for this part and month. Load and save it on the entry screen first.";
+          fail("No saved sheet for this part and month. Load and save it on the entry screen first.");
           return;
         }
         if (!sheetRes.ok) {
-          errEl.textContent = `Sheet request failed (${sheetRes.status})`;
+          fail(`Sheet request failed (${sheetRes.status})`);
           return;
         }
         const detail = await sheetRes.json();
@@ -1252,7 +1395,7 @@
 
         const proc = (detail.processes || []).find((p) => Number(p.processMasterId) === procId);
         if (!proc || !Array.isArray(proc.rows)) {
-          errEl.textContent = "No row data for the selected process.";
+          fail("No row data for the selected process.");
           return;
         }
 
@@ -1263,11 +1406,13 @@
           m,
           partNoForItem,
           proc.processName,
-          pointChecks
+          pointChecks,
+          detail.headerId
         );
         host.innerHTML = renderTable(y, m, machineDayMap, formatId, machineOrderByNo);
       } catch (e) {
         errEl.textContent = String(e && e.message ? e.message : e);
+        host.innerHTML = "";
       }
       } finally {
         updateExportButtonState();
@@ -1310,6 +1455,7 @@
       updateExportButtonState();
     });
 
+    function startHistoryPage() {
     (async function init() {
       initYearMonth();
       const qs = new URLSearchParams(window.location.search || "");
@@ -1347,7 +1493,11 @@
 
       const fid = fmt.value;
       const pnSel = document.getElementById("partNo");
-      await loadParts(fid);
+      // Load processes even if parts list is slow/unavailable.
+      await Promise.all([
+        loadParts(fid),
+        fid ? loadProcesses(fid, qs.has("partNo") ? String(qs.get("partNo") || "") : "") : Promise.resolve()
+      ]);
 
       if (qs.has("partNo")) {
         const raw = String(qs.get("partNo") ?? "").trim();
@@ -1356,12 +1506,15 @@
         } else {
           pnSel.value = raw;
           const resolved = resolvePartNoInput(pnSel.value);
-          if (resolved) syncDchPartSelectsFromPartNo(resolved);
+          if (resolved) {
+            syncDchPartSelectsFromPartNo(resolved);
+            await loadProcesses(fid, resolved);
+          }
         }
       }
 
       const partNoRaw = pnSel.value;
-      if (fid) await loadProcesses(fid, partNoRaw);
+      if (fid && !dchProcessFetchOk) await loadProcesses(fid, partNoRaw);
 
       const qProc = qs.get("processId") || qs.get("process");
       if (qProc != null && String(qProc).trim() !== "") {
@@ -1373,7 +1526,13 @@
         await runLoad();
       }
       updateExportButtonState();
-    })();
+      })();
+    }
+    if (document.body.classList.contains("pic-login-pending")) {
+      window.addEventListener("pic-session-ready", startHistoryPage, { once: true });
+    } else {
+      startHistoryPage();
+    }
   </script>
 </body>
 </html>

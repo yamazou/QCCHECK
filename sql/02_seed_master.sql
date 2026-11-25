@@ -4,21 +4,31 @@ GO
 SET NOCOUNT ON;
 GO
 
-DECLARE @format_code NVARCHAR(50) = N'FM-ASB-CS-001-00';
+DECLARE @format_code NVARCHAR(50) = N'FM-PROD-CS-001-00';
 DECLARE @format_name NVARCHAR(200) = N'CHECK SHEET PRODUCTION';
 DECLARE @format_id INT;
 
 IF NOT EXISTS (SELECT 1 FROM dbo.format_master WHERE format_code = @format_code)
 BEGIN
-    INSERT INTO dbo.format_master (format_code, format_name)
-    VALUES (@format_code, @format_name);
+    /* Prefer rename of legacy code so format_id and related data stay linked. */
+    IF EXISTS (SELECT 1 FROM dbo.format_master WHERE format_code = N'FM-ASB-CS-001-00')
+    BEGIN
+        UPDATE dbo.format_master
+        SET format_code = @format_code
+        WHERE format_code = N'FM-ASB-CS-001-00';
+    END
+    ELSE
+    BEGIN
+        INSERT INTO dbo.format_master (format_code, format_name)
+        VALUES (@format_code, @format_name);
+    END
 END
 
 SELECT @format_id = format_id
 FROM dbo.format_master
 WHERE format_code = @format_code;
 
-DECLARE @format_id2 INT = (SELECT format_id FROM dbo.format_master WHERE format_code = N'FM-ASB-CS-001-00');
+DECLARE @format_id2 INT = (SELECT format_id FROM dbo.format_master WHERE format_code = N'FM-PROD-CS-001-00');
 
 IF NOT EXISTS (
     SELECT 1

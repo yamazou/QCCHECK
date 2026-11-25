@@ -1,0 +1,509 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>QC Check — Machine Master</title>
+  <link rel="stylesheet" href="/assets/app-nav.css" />
+  <link rel="stylesheet" href="/assets/pic-session.css" />
+  <style>
+    :root {
+      --bg: #f4f7fb;
+      --panel: #ffffff;
+      --line: #d7deea;
+      --text: #1b2538;
+      --muted: #5f6c83;
+      --accent: #0b63d8;
+      --accent-strong: #084cad;
+    }
+    body { font-family: "Segoe UI", Arial, sans-serif; margin: 0; background: var(--bg); color: var(--text); }
+    .app-shell { max-width: 1240px; margin: 20px auto; padding: 0 16px 24px; }
+    .hero {
+      background: linear-gradient(120deg, #ffffff, #eef4ff);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 14px 18px;
+      box-shadow: 0 6px 22px rgba(12, 45, 96, 0.08);
+      margin-bottom: 14px;
+    }
+    .brand-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+    .brand-left { display: flex; align-items: center; gap: 12px; min-width: 0; }
+    .brand-logo { height: 42px; width: auto; }
+    h1 { font-size: 22px; margin: 0 0 6px; letter-spacing: 0.2px; }
+    .sub { color: var(--muted); font-size: 13px; margin: 0; }
+    a { color: var(--accent); }
+    .toolbar { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px; margin-bottom: 12px; }
+    .row { display: flex; gap: 12px; flex-wrap: wrap; align-items: flex-end; margin-bottom: 12px; }
+    label { display: block; font-size: 12px; color: #334160; margin-bottom: 4px; }
+    input, select, textarea {
+      padding: 7px 9px;
+      font-size: 14px;
+      box-sizing: border-box;
+      border: 1px solid #c9d4e8;
+      border-radius: 7px;
+      background: #fff;
+    }
+    input:focus, select:focus, textarea:focus {
+      outline: none;
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px rgba(11, 99, 216, 0.12);
+    }
+    button {
+      padding: 8px 14px;
+      cursor: pointer;
+      font-size: 13px;
+      border: 1px solid #0e57bb;
+      background: linear-gradient(180deg, #1a79ef, #0b63d8);
+      color: #fff;
+      border-radius: 8px;
+      font-weight: 600;
+      transition: transform 0.08s ease, box-shadow 0.12s ease, opacity 0.15s ease;
+    }
+    button:active { transform: translateY(1px) scale(0.985); }
+    button:hover { background: linear-gradient(180deg, #0f6de2, #0958c3); }
+    button.busy {
+      opacity: 0.88;
+      cursor: wait;
+      pointer-events: none;
+      box-shadow: 0 0 0 2px rgba(11, 99, 216, 0.2);
+    }
+    button.pressed-flash { box-shadow: 0 0 0 3px rgba(11, 99, 216, 0.28); }
+    input:disabled, select:disabled, textarea:disabled, button:disabled {
+      background: #eef1f6;
+      color: #7b879b;
+      border-color: #cfd7e6;
+      cursor: not-allowed;
+      box-shadow: none;
+    }
+    button:disabled {
+      background: #b8c3d6;
+      border-color: #aab6cc;
+    }
+    table { border-collapse: collapse; width: 100%; font-size: 13px; margin-top: 8px; background: #fff; }
+    th, td { border: 1px solid #d5deec; padding: 6px 8px; text-align: left; }
+    th { background: #ecf2fd; color: #2d3d5a; }
+    table td.row-actions {
+      white-space: nowrap;
+      vertical-align: middle;
+      line-height: 1;
+    }
+    table td.row-actions button {
+      padding: 6px 12px;
+      font-size: 13px;
+      line-height: 1.25;
+      min-height: 32px;
+      box-sizing: border-box;
+    }
+    table td.row-actions button + button { margin-left: 6px; }
+    .muted { color: var(--muted); font-size: 12px; }
+    .panel {
+      border: 1px solid var(--line);
+      background: var(--panel);
+      padding: 12px;
+      margin-top: 16px;
+      border-radius: 10px;
+      box-shadow: 0 3px 12px rgba(20, 46, 89, 0.05);
+    }
+    .panel h2 { margin: 0 0 10px; font-size: 16px; }
+    .err { color: #b00; font-size: 13px; margin-top: 8px; white-space: pre-wrap; }
+    .ok { color: #060; font-size: 13px; margin-top: 8px; }
+    .btn-del { background: linear-gradient(180deg, #d95c5c, #bf3f3f); border-color: #9d2f2f; color: #fff; }
+    .page-footer {
+      margin-top: 16px;
+      padding: 10px 12px;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: #f7faff;
+      color: var(--muted);
+      font-size: 12px;
+    }
+    .file-pick { display: flex; align-items: center; gap: 8px; }
+    .file-name {
+      color: var(--muted);
+      font-size: 12px;
+      max-width: 220px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .visually-hidden {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+      white-space: nowrap;
+      border: 0;
+    }
+    .inactive-section {
+      opacity: 0.52;
+      filter: grayscale(0.35);
+      pointer-events: none;
+      user-select: none;
+    }
+    .inactive-section .toolbar,
+    .inactive-section .panel {
+      background: #e8ecf2;
+      border-color: #c5cdd9;
+    }
+    .inactive-section label,
+    .inactive-section h2,
+    .inactive-section .muted,
+    .inactive-section .file-name {
+      color: #8a96a8;
+    }
+    @media (max-width: 900px) { .brand-logo { height: 36px; } }
+  </style>
+</head>
+<body data-pic-login-required="true" data-pic-require-master="true" class="pic-login-pending">
+  <div class="app-shell">
+    <div class="hero">
+      <div class="brand-row">
+        <div class="brand-left">
+          <img src="/assets/q-finder-logo.png" alt="Q-Finder" class="brand-logo" />
+          <div>
+            <h1>Machine Master</h1>
+          </div>
+        </div>
+        <p class="sub"><span data-app-nav data-nav-current="machine"></span></p>
+      </div>
+    </div>
+
+    <div class="inactive-section" aria-hidden="true">
+      <div class="toolbar">
+        <div class="row" style="margin-bottom:0;">
+          <div>
+            <label for="formatSel">Format</label>
+            <select id="formatSel" disabled></select>
+          </div>
+        </div>
+        <div id="formatMsg" class="err" style="display:none;"></div>
+      </div>
+
+      <div class="panel" style="margin-top:0;">
+        <h2>Check Sheet header master</h2>
+        <div class="row">
+          <div><label>Company name</label><input id="brandCompany" placeholder="e.g. PT YAN JIN INDONESIA" style="width:320px;" maxlength="200" disabled /></div>
+          <div><label>Department name</label><input id="brandDept" placeholder="e.g. Production Department" style="width:260px;" maxlength="200" disabled /></div>
+          <div><label>Logo URL</label><input id="brandLogo" placeholder="e.g. /drawings/UACJ_logo.png" style="width:320px;" maxlength="500" disabled /></div>
+          <div>
+            <label>Logo file</label>
+            <div class="file-pick">
+              <input id="brandLogoFile" class="visually-hidden" type="file" accept="image/*" disabled />
+              <button type="button" id="pickBrandLogoFile" disabled>Choose file</button>
+              <span id="brandLogoFileName" class="file-name">No file chosen</span>
+            </div>
+          </div>
+          <button type="button" id="btnUploadBrandLogo" disabled>Upload logo</button>
+          <button type="button" id="btnSaveBranding" disabled>Save header master</button>
+        </div>
+        <div id="brandingMsg" class="err" style="display:none;"></div>
+        <div id="brandingOk" class="ok" style="display:none;"></div>
+      </div>
+    </div>
+
+    <div class="panel" style="margin-top:12px;">
+      <h2>Machine master</h2>
+      <p class="muted">Checklist Machine No field uses these rows as suggestions, ordered by Display order.</p>
+      <div id="machineMsg" class="err" style="display:none;"></div>
+      <table id="machineTable">
+        <thead><tr><th>Machine No</th><th>Machine name</th><th>Order</th><th>Active</th><th></th></tr></thead>
+        <tbody></tbody>
+      </table>
+      <div class="row" style="margin-top:8px;">
+        <div><label>New machine no</label><input id="newMachineNo" placeholder="e.g. M-01" style="width:120px;" maxlength="100" /></div>
+        <div><label>New machine name</label><input id="newMachineName" placeholder="e.g. Press 200T" style="width:220px;" maxlength="200" /></div>
+        <button type="button" id="btnAddMachine">Add machine</button>
+        <button type="button" id="btnReloadMachines">Reload machines</button>
+      </div>
+    </div>
+
+    <div class="page-footer">
+      Q-Finder v1.0 powered by PT.BAHTERA HISISTEM INDONESIA
+    </div>
+  </div>
+
+  <script src="/assets/pic-session.js"></script>
+  <script src="/assets/app-nav.js"></script>
+  <script>
+    let formats = [];
+    let formatId = null;
+    let machineRows = [];
+
+    function showErr(elId, msg) {
+      const el = document.getElementById(elId);
+      el.style.display = msg ? "block" : "none";
+      el.textContent = msg || "";
+    }
+
+    function escapeHtml(s) {
+      return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");
+    }
+
+    function flashButtonPress(btn) {
+      if (!btn) return;
+      btn.classList.add("pressed-flash");
+      setTimeout(() => btn.classList.remove("pressed-flash"), 260);
+    }
+
+    async function runActionWithButtonFeedback(buttonOrId, action) {
+      const btn = typeof buttonOrId === "string" ? document.getElementById(buttonOrId) : buttonOrId;
+      if (!btn || btn.dataset.busy === "1") return;
+      btn.dataset.busy = "1";
+      btn.classList.add("busy");
+      flashButtonPress(btn);
+      btn.disabled = true;
+      try {
+        await action();
+      } finally {
+        btn.dataset.busy = "0";
+        btn.disabled = false;
+        btn.classList.remove("busy");
+      }
+    }
+
+    async function loadFormats() {
+      const res = await fetch("/api/formats");
+      formats = await res.json();
+      const sel = document.getElementById("formatSel");
+      sel.innerHTML = formats.map((f) => `<option value="${f.formatId}">${f.formatCode} — ${f.formatName}</option>`).join("");
+      if (formats.length) {
+        formatId = formats[0].formatId;
+        sel.value = String(formatId);
+      }
+    }
+
+    async function loadHeaderBranding() {
+      showErr("brandingMsg", "");
+      showErr("brandingOk", "");
+      if (!formatId) return;
+      const res = await fetch(`/api/admin/header-branding?formatId=${encodeURIComponent(formatId)}`);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showErr("brandingMsg", data.message || res.status);
+        return;
+      }
+      document.getElementById("brandCompany").value = data.companyName || "";
+      document.getElementById("brandDept").value = data.departmentName || "";
+      document.getElementById("brandLogo").value = data.logoUrl || "";
+    }
+
+    async function loadMachines() {
+      showErr("machineMsg", "");
+      const res = await fetch("/api/admin/machines");
+      const data = await res.json().catch(() => ([]));
+      if (!res.ok) {
+        machineRows = [];
+        renderMachineTable();
+        showErr("machineMsg", data.message || JSON.stringify(data));
+        return;
+      }
+      machineRows = Array.isArray(data) ? data : [];
+      renderMachineTable();
+    }
+
+    function renderMachineTable() {
+      const tb = document.querySelector("#machineTable tbody");
+      if (!tb) return;
+      tb.innerHTML = machineRows.map((m) => {
+        const id = Number(m.machineMasterId);
+        const noEsc = escapeHtml(String(m.machineNo || ""));
+        const nameEsc = escapeHtml(String(m.machineName || ""));
+        return `<tr data-mid="${id}">
+          <td><input class="mm-no" value="${noEsc}" style="width:100%;max-width:140px;" maxlength="100" /></td>
+          <td><input class="mm-name" value="${nameEsc}" style="width:100%;max-width:260px;" maxlength="200" /></td>
+          <td><input class="mm-ord" type="number" min="0" step="1" value="${Number(m.displayOrder) || 0}" style="width:72px;" /></td>
+          <td><input class="mm-act" type="checkbox" ${m.activeFlag ? "checked" : ""} /></td>
+          <td class="row-actions">
+            <button type="button" class="btn-mm-save">Save</button>
+            <button type="button" class="btn-mm-del btn-del">Delete</button>
+          </td>
+        </tr>`;
+      }).join("");
+      tb.querySelectorAll(".btn-mm-save").forEach((btn) => {
+        btn.onclick = () => {
+          const tr = btn.closest("tr");
+          if (!tr) return;
+          runActionWithButtonFeedback(btn, async () => {
+            const mid = Number(tr.dataset.mid);
+            const machineNo = tr.querySelector(".mm-no")?.value ?? "";
+            const machineName = tr.querySelector(".mm-name")?.value ?? "";
+            const displayOrder = tr.querySelector(".mm-ord")?.value ?? "";
+            const activeFlag = !!tr.querySelector(".mm-act")?.checked;
+            const res = await fetch(`/api/admin/machines/${encodeURIComponent(mid)}`, {
+              method: "PATCH",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ machineNo, machineName, displayOrder, activeFlag })
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) {
+              showErr("machineMsg", data.message || res.status);
+              return;
+            }
+            await loadMachines();
+          });
+        };
+      });
+      tb.querySelectorAll(".btn-mm-del").forEach((btn) => {
+        btn.onclick = () => {
+          const tr = btn.closest("tr");
+          if (!tr) return;
+          const mid = Number(tr.dataset.mid);
+          if (!mid || !window.confirm("Delete this machine row?")) return;
+          runActionWithButtonFeedback(btn, async () => {
+            const res = await fetch(`/api/admin/machines/${encodeURIComponent(mid)}`, { method: "DELETE" });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) {
+              showErr("machineMsg", data.message || res.status);
+              return;
+            }
+            await loadMachines();
+          });
+        };
+      });
+    }
+
+    async function uploadImageFile(type, file, errElId) {
+      if (!file) {
+        showErr(errElId, "Select an image file first.");
+        return null;
+      }
+      const fd = new FormData();
+      fd.append("file", file);
+      const res = await fetch(`/api/admin/upload-image?type=${encodeURIComponent(type)}`, {
+        method: "POST",
+        body: fd
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showErr(errElId, data.message || res.status);
+        return null;
+      }
+      return data.fileUrl || null;
+    }
+
+    function bindFilePicker(fileInputId, pickButtonId, fileNameId) {
+      const input = document.getElementById(fileInputId);
+      const pickButton = document.getElementById(pickButtonId);
+      const fileName = document.getElementById(fileNameId);
+      pickButton.onclick = () => input.click();
+      input.onchange = () => {
+        const f = input.files && input.files[0] ? input.files[0].name : "";
+        fileName.textContent = f || "No file chosen";
+      };
+    }
+
+    function readOpenQuery() {
+      let formatIdFromUrl = null;
+      try {
+        const params = new URLSearchParams(window.location.search);
+        const raw = params.get("formatId");
+        if (raw != null && String(raw).trim() !== "") {
+          const n = Number(raw);
+          if (Number.isFinite(n) && n > 0) formatIdFromUrl = n;
+        }
+      } catch (_e) {
+        /* ignore */
+      }
+      return { formatIdFromUrl };
+    }
+
+    document.getElementById("formatSel").onchange = () => {
+      formatId = Number(document.getElementById("formatSel").value);
+      loadHeaderBranding();
+    };
+
+    document.getElementById("btnSaveBranding").onclick = () => {
+      runActionWithButtonFeedback("btnSaveBranding", async () => {
+        showErr("brandingMsg", "");
+        showErr("brandingOk", "");
+        const companyName = document.getElementById("brandCompany").value.trim();
+        const departmentName = document.getElementById("brandDept").value.trim();
+        const logoUrl = document.getElementById("brandLogo").value.trim();
+        const res = await fetch(`/api/admin/header-branding?formatId=${encodeURIComponent(formatId)}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ companyName, departmentName, logoUrl })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          showErr("brandingMsg", data.message || res.status);
+          return;
+        }
+        const ok = document.getElementById("brandingOk");
+        ok.textContent = "Saved";
+        ok.style.display = "block";
+        setTimeout(() => { ok.style.display = "none"; }, 1800);
+      });
+    };
+
+    document.getElementById("btnUploadBrandLogo").onclick = () => {
+      runActionWithButtonFeedback("btnUploadBrandLogo", async () => {
+        showErr("brandingMsg", "");
+        const file = document.getElementById("brandLogoFile").files[0];
+        const fileUrl = await uploadImageFile("logo", file, "brandingMsg");
+        if (!fileUrl) return;
+        document.getElementById("brandLogo").value = fileUrl;
+        const ok = document.getElementById("brandingOk");
+        ok.textContent = `Uploaded: ${fileUrl}`;
+        ok.style.display = "block";
+        setTimeout(() => { ok.style.display = "none"; }, 2400);
+      });
+    };
+
+    document.getElementById("btnReloadMachines").onclick = () => {
+      runActionWithButtonFeedback("btnReloadMachines", loadMachines);
+    };
+
+    document.getElementById("btnAddMachine").onclick = () => {
+      runActionWithButtonFeedback("btnAddMachine", async () => {
+        const machineNo = document.getElementById("newMachineNo").value.trim();
+        const machineName = document.getElementById("newMachineName").value.trim();
+        if (!machineNo || !machineName) {
+          showErr("machineMsg", "Machine no and machine name are required.");
+          return;
+        }
+        const res = await fetch("/api/admin/machines", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ machineNo, machineName })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          showErr("machineMsg", data.message || res.status);
+          return;
+        }
+        document.getElementById("newMachineNo").value = "";
+        document.getElementById("newMachineName").value = "";
+        await loadMachines();
+      });
+    };
+
+    function startMachineMasterPage() {
+    (async () => {
+      bindFilePicker("brandLogoFile", "pickBrandLogoFile", "brandLogoFileName");
+      const openQ = readOpenQuery();
+      await loadFormats();
+      if (
+        openQ.formatIdFromUrl != null &&
+        Array.isArray(formats) &&
+        formats.some((f) => Number(f.formatId) === openQ.formatIdFromUrl)
+      ) {
+        formatId = openQ.formatIdFromUrl;
+        const fmtSel = document.getElementById("formatSel");
+        if (fmtSel) fmtSel.value = String(formatId);
+      }
+      await loadHeaderBranding();
+      await loadMachines();
+    })();
+    }
+    if (document.body.classList.contains("pic-login-pending")) {
+      window.addEventListener("pic-session-ready", startMachineMasterPage, { once: true });
+    } else {
+      startMachineMasterPage();
+    }
+  </script>
+</body>
+</html>

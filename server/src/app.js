@@ -6,6 +6,7 @@ const multer = require("multer");
 const XLSX = require("xlsx");
 const { sql, getPool } = require("./db");
 const { registerAdminRoutes } = require("./adminRoutes");
+const { resolveCustomerNameFromAbbrev, getMsCustTableSql } = require("./customerLookup");
 
 const app = express();
 app.use(express.json({ limit: "5mb" }));
@@ -31,6 +32,14 @@ function normalizePartNo(input) {
   return s;
 }
 
+function normalizePicNo(input) {
+  return String(input || "").trim().slice(0, 100);
+}
+
+function normalizeLoginId(input) {
+  return String(input ?? "").trim().slice(0, 100);
+}
+
 /** T-SQL expression aligned with {@link normalizePartNo} for WHERE/JOIN on nvarchar part_no columns. */
 function sqlNormPartNoExpr(column) {
   const c = String(column);
@@ -50,8 +59,10 @@ const publicDir = path.join(__dirname, "..", "public");
 const uploadRootDir = path.join(publicDir, "uploads");
 const uploadLogoDir = path.join(uploadRootDir, "logos");
 const uploadDrawingDir = path.join(uploadRootDir, "drawings");
+const uploadSopDir = path.join(uploadRootDir, "sops");
 fs.mkdirSync(uploadLogoDir, { recursive: true });
 fs.mkdirSync(uploadDrawingDir, { recursive: true });
+fs.mkdirSync(uploadSopDir, { recursive: true });
 
 function sanitizeBaseName(name) {
   return String(name || "image")
@@ -65,7 +76,9 @@ function sanitizeBaseName(name) {
 const uploadStorage = multer.diskStorage({
   destination: (req, _file, cb) => {
     const type = String(req.query.type || "").trim().toLowerCase();
-    cb(null, type === "logo" ? uploadLogoDir : uploadDrawingDir);
+    if (type === "logo") return cb(null, uploadLogoDir);
+    if (type === "sop") return cb(null, uploadSopDir);
+    return cb(null, uploadDrawingDir);
   },
   filename: (_req, file, cb) => {
     const ext = path.extname(file.originalname || "").toLowerCase() || ".png";
@@ -74,6 +87,11 @@ const uploadStorage = multer.diskStorage({
     cb(null, `${base}-${stamp}${ext}`);
   }
 });
+
+const SOP_UPLOAD_EXTS = new Set([
+  ".pdf", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp",
+  ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx"
+]);
 
 const uploadImage = multer({
   storage: uploadStorage,
@@ -86,15 +104,37 @@ const uploadImage = multer({
   }
 });
 
+const uploadSop = multer({
+  storage: uploadStorage,
+  limits: { fileSize: 20 * 1024 * 1024 }, // 20MB
+  fileFilter: (_req, file, cb) => {
+    const ext = path.extname(file.originalname || "").toLowerCase();
+    const mime = String(file.mimetype || "").toLowerCase();
+    const okMime =
+      mime.startsWith("image/") ||
+      mime === "application/pdf" ||
+      mime.includes("officedocument") ||
+      mime.includes("msword") ||
+      mime.includes("ms-excel") ||
+      mime.includes("ms-powerpoint") ||
+      mime === "application/octet-stream";
+    if (!SOP_UPLOAD_EXTS.has(ext) || !okMime) {
+      return cb(new Error("SOP file must be PDF, Office document, or image"));
+    }
+    cb(null, true);
+  }
+});
+
 app.post("/api/admin/upload-image", (req, res) => {
   const type = String(req.query.type || "").trim().toLowerCase();
-  if (!["logo", "drawing"].includes(type)) {
-    return res.status(400).json({ message: "type query must be logo or drawing" });
+  if (!["logo", "drawing", "sop"].includes(type)) {
+    return res.status(400).json({ message: "type query must be logo, drawing, or sop" });
   }
-  uploadImage.single("file")(req, res, (err) => {
+  const uploader = type === "sop" ? uploadSop : uploadImage;
+  uploader.single("file")(req, res, (err) => {
     if (err) return res.status(400).json({ message: err.message || "upload failed" });
     if (!req.file) return res.status(400).json({ message: "file is required" });
-    const subDir = type === "logo" ? "logos" : "drawings";
+    const subDir = type === "logo" ? "logos" : type === "sop" ? "sops" : "drawings";
     const fileUrl = `/uploads/${subDir}/${req.file.filename}`;
     res.status(201).json({
       ok: true,
@@ -391,6 +431,104 @@ async function getChecksheetDetail(pool, headerId) {
   return serializeChecksheetDetailForClient({ ...headerRs.recordset[0], processes });
 }
 
+async function getChecksheetDetailsBulk(pool, headerIds) {
+  const ids = [...new Set(
+    (headerIds || [])
+      .map((id) => Number(id))
+      .filter((n) => Number.isFinite(n) && n > 0)
+  )];
+  if (!ids.length) return [];
+
+  const idList = ids.join(",");
+  const [headerRs, processRs, rowRs, checkRs] = await Promise.all([
+    pool.request().query(`
+      SELECT header_id AS headerId, format_id AS formatId, part_no AS partNo, part_name AS partName,
+             eff_date AS effDate, rev_no AS revNo, department, sheet_date AS sheetDate,
+             status, created_by AS createdBy, prepared_by AS preparedBy, checked_by AS checkedBy,
+             approved_by AS approvedBy, footer_remarks AS footerRemarks,
+             footer_remarks_1 AS footerRemarks1, footer_remarks_2 AS footerRemarks2, footer_remarks_3 AS footerRemarks3,
+             created_at AS createdAt
+      FROM dbo.checksheet_header
+      WHERE header_id IN (${idList})
+    `),
+    pool.request().query(`
+      SELECT header_id AS headerId, process_id AS processId, process_master_id AS processMasterId,
+             process_name_snapshot AS processName, display_order AS displayOrder
+      FROM dbo.checksheet_process
+      WHERE header_id IN (${idList})
+      ORDER BY header_id, display_order
+    `),
+    pool.request().query(`
+      SELECT p.header_id AS headerId, r.row_id AS rowId, r.process_id AS processId, r.row_no AS rowNo, r.work_date AS workDate,
+             CONVERT(varchar(8), r.start_time, 108) AS startTime,
+             CONVERT(varchar(8), r.finish_time, 108) AS finishTime,
+             r.qty, r.ok_count AS okCount,
+             r.ng_count AS ngCount, r.machine_no AS machineNo, r.pic, r.sop_check AS sopCheck,
+             r.leader_check AS leaderCheck, r.remarks
+      FROM dbo.checksheet_row r
+      JOIN dbo.checksheet_process p ON p.process_id = r.process_id
+      WHERE p.header_id IN (${idList})
+      ORDER BY p.header_id, p.display_order, r.row_no
+    `),
+    pool.request().query(`
+      SELECT p.header_id AS headerId, c.row_id AS rowId, c.check_code AS checkCode, c.result
+      FROM dbo.checksheet_row_check c
+      JOIN dbo.checksheet_row r ON r.row_id = c.row_id
+      JOIN dbo.checksheet_process p ON p.process_id = r.process_id
+      WHERE p.header_id IN (${idList})
+      ORDER BY p.header_id, c.row_id, c.check_code
+    `)
+  ]);
+
+  const idKey = (v) => (v == null || v === "" ? "" : String(v));
+
+  const checksByRow = new Map();
+  for (const c of checkRs.recordset) {
+    const hid = idKey(c.headerId);
+    const rid = idKey(c.rowId);
+    if (!hid || !rid) continue;
+    const key = `${hid}:${rid}`;
+    if (!checksByRow.has(key)) checksByRow.set(key, []);
+    checksByRow.get(key).push({ checkCode: c.checkCode, result: c.result });
+  }
+
+  const rowsByProcess = new Map();
+  for (const r of rowRs.recordset) {
+    const hid = idKey(r.headerId);
+    const pid = idKey(r.processId);
+    if (!hid || !pid) continue;
+    const key = `${hid}:${pid}`;
+    if (!rowsByProcess.has(key)) rowsByProcess.set(key, []);
+    rowsByProcess.get(key).push({
+      ...r,
+      checks: checksByRow.get(`${hid}:${idKey(r.rowId)}`) || []
+    });
+  }
+
+  const processesByHeader = new Map();
+  for (const p of processRs.recordset) {
+    const hid = idKey(p.headerId);
+    if (!hid) continue;
+    if (!processesByHeader.has(hid)) processesByHeader.set(hid, []);
+    processesByHeader.get(hid).push({
+      ...p,
+      rows: rowsByProcess.get(`${hid}:${idKey(p.processId)}`) || []
+    });
+  }
+
+  const byId = new Map();
+  for (const h of headerRs.recordset) {
+    const hid = idKey(h.headerId);
+    byId.set(hid, serializeChecksheetDetailForClient({
+      ...h,
+      processes: processesByHeader.get(hid) || []
+    }));
+  }
+
+  // Preserve caller order of headerIds where possible.
+  return ids.map((id) => byId.get(String(id))).filter(Boolean);
+}
+
 app.get("/api/health", async (_req, res) => {
   try {
     const pool = await getPool();
@@ -445,13 +583,105 @@ app.get("/api/machines", async (req, res) => {
 });
 
 /**
+ * PIC sign-in at application startup (Login ID entry or QR scan).
+ */
+app.post("/api/pic-login", async (req, res) => {
+  const body = req.body || {};
+  const loginId = normalizeLoginId(body.loginId != null ? body.loginId : body.picNo);
+  try {
+    const pool = await getPool();
+    const rs = await pool.request()
+      .input("loginId", sql.NVarChar(100), loginId)
+      .query(`
+        IF OBJECT_ID('dbo.pic_master', 'U') IS NULL
+        BEGIN
+          SELECT CAST(NULL AS INT) AS picMasterId,
+                 CAST(NULL AS NVARCHAR(100)) AS loginId,
+                 CAST(NULL AS NVARCHAR(100)) AS picNo,
+                 CAST(NULL AS NVARCHAR(200)) AS picName,
+                 CAST(0 AS BIT) AS masterFlag,
+                 CAST(0 AS BIT) AS checkSheetFlag
+          WHERE 1 = 0;
+        END
+        ELSE IF COL_LENGTH('dbo.pic_master', 'login_id') IS NULL
+        BEGIN
+          IF @loginId = N''
+          BEGIN
+            SELECT TOP 1
+              pic_master_id AS picMasterId,
+              CAST(N'' AS NVARCHAR(100)) AS loginId,
+              pic_no AS picNo,
+              pic_name AS picName,
+              CASE WHEN COL_LENGTH('dbo.pic_master', 'master_flag') IS NULL
+                THEN CAST(0 AS BIT) ELSE master_flag END AS masterFlag,
+              CASE WHEN COL_LENGTH('dbo.pic_master', 'check_sheet_flag') IS NULL
+                THEN CAST(1 AS BIT) ELSE check_sheet_flag END AS checkSheetFlag
+            FROM dbo.pic_master
+            WHERE active_flag = 1
+            ORDER BY display_order, pic_no;
+          END
+          ELSE
+          BEGIN
+            SELECT TOP 1
+              pic_master_id AS picMasterId,
+              CAST(N'' AS NVARCHAR(100)) AS loginId,
+              pic_no AS picNo,
+              pic_name AS picName,
+              CASE WHEN COL_LENGTH('dbo.pic_master', 'master_flag') IS NULL
+                THEN CAST(0 AS BIT) ELSE master_flag END AS masterFlag,
+              CASE WHEN COL_LENGTH('dbo.pic_master', 'check_sheet_flag') IS NULL
+                THEN CAST(1 AS BIT) ELSE check_sheet_flag END AS checkSheetFlag
+            FROM dbo.pic_master
+            WHERE active_flag = 1 AND LTRIM(RTRIM(pic_no)) = LTRIM(RTRIM(@loginId));
+          END
+        END
+        ELSE
+        BEGIN
+          SELECT TOP 1
+            pic_master_id AS picMasterId,
+            login_id AS loginId,
+            pic_no AS picNo,
+            pic_name AS picName,
+            CASE WHEN COL_LENGTH('dbo.pic_master', 'master_flag') IS NULL
+              THEN CAST(0 AS BIT) ELSE master_flag END AS masterFlag,
+            CASE WHEN COL_LENGTH('dbo.pic_master', 'check_sheet_flag') IS NULL
+              THEN CAST(1 AS BIT) ELSE check_sheet_flag END AS checkSheetFlag
+          FROM dbo.pic_master
+          WHERE active_flag = 1
+            AND (
+              (@loginId = N'' AND LTRIM(RTRIM(ISNULL(login_id, N''))) = N'')
+              OR (
+                LTRIM(RTRIM(ISNULL(login_id, N''))) = LTRIM(RTRIM(@loginId))
+                AND LTRIM(RTRIM(@loginId)) <> N''
+              )
+            )
+          ORDER BY display_order, pic_no;
+        END
+      `);
+    const row = rs.recordset[0];
+    if (!row || row.picMasterId == null) {
+      return res.status(404).json({ message: "Login ID not found or inactive." });
+    }
+    res.json({
+      picMasterId: row.picMasterId,
+      loginId: row.loginId == null ? "" : String(row.loginId),
+      picNo: row.picNo,
+      picName: row.picName,
+      masterFlag: !!row.masterFlag,
+      checkSheetFlag: !!row.checkSheetFlag
+    });
+  } catch (e) {
+    res.status(500).json({ message: e.message });
+  }
+});
+
+/**
  * PIC master for checklist suggestions (active only), same pattern as /api/machines.
  */
 app.get("/api/pics", async (req, res) => {
   const forSort = String(req.query.forSort || "").trim() === "1";
   try {
     const pool = await getPool();
-    const activeOnly = forSort ? "" : "WHERE active_flag = 1";
     const rs = await pool.request().query(`
       IF OBJECT_ID('dbo.pic_master', 'U') IS NULL
         SELECT CAST(NULL AS INT) AS picMasterId,
@@ -459,11 +689,17 @@ app.get("/api/pics", async (req, res) => {
                CAST(NULL AS NVARCHAR(200)) AS picName,
                CAST(NULL AS INT) AS displayOrder
         WHERE 1 = 0;
+      ELSE IF COL_LENGTH('dbo.pic_master', 'check_sheet_flag') IS NULL
+        SELECT pic_master_id AS picMasterId, pic_no AS picNo, pic_name AS picName,
+               display_order AS displayOrder
+        FROM dbo.pic_master
+        ${forSort ? "" : "WHERE active_flag = 1"}
+        ORDER BY display_order, pic_no;
       ELSE
         SELECT pic_master_id AS picMasterId, pic_no AS picNo, pic_name AS picName,
                display_order AS displayOrder
         FROM dbo.pic_master
-        ${activeOnly}
+        WHERE ${forSort ? "1=1" : "active_flag = 1 AND check_sheet_flag = 1"}
         ORDER BY display_order, pic_no;
     `);
     res.json(rs.recordset);
@@ -484,8 +720,16 @@ app.get("/api/formats/:formatId/processes", async (req, res) => {
       WHERE format_id = @formatId AND active_flag = 1
     `;
     if (partNo) {
-      request.input("partNo", sql.NVarChar(50), normalizePartNo(partNo));
-      query += ` AND ${sqlNormPartNoExpr("part_no")} = @partNo`;
+      const raw = String(partNo || "").trim();
+      request.input("partNoRaw", sql.NVarChar(100), raw);
+      request.input("partNoNorm", sql.NVarChar(100), normalizePartNo(raw));
+      // Prefer exact match; fall back to normalized match only when needed.
+      query += `
+        AND (
+          LTRIM(RTRIM(part_no)) = @partNoRaw
+          OR ${sqlNormPartNoExpr("part_no")} = @partNoNorm
+        )
+      `;
     }
     query += " ORDER BY display_order";
     const rs = await request.query(query);
@@ -499,25 +743,20 @@ app.get("/api/formats/:formatId/parts", async (req, res) => {
   const { formatId } = req.params;
   try {
     const pool = await getPool();
-    const pnF = sqlNormPartNoExpr("fmp.part_no");
-    const pnP = sqlNormPartNoExpr("pm.part_no");
+    // Read part_master directly. Avoid normalized JOIN on process_master
+    // (was timing out and left Check Sheet part suggestions empty).
     const rs = await pool.request().input("formatId", sql.Int, Number(formatId)).query(`
       IF OBJECT_ID('dbo.part_master', 'U') IS NULL
       BEGIN
         THROW 50001, 'part_master table not found. Run sql/17_part_master.sql first.', 1;
       END
-      SELECT DISTINCT
-        LTRIM(RTRIM(fmp.part_no)) AS partNo,
-        ISNULL(pm.part_name, fmp.part_no) AS partName
-      FROM dbo.process_master fmp
-      LEFT JOIN dbo.part_master pm
-        ON pm.format_id = fmp.format_id
-       AND ${pnP} = ${pnF}
-       AND pm.active_flag = 1
-      WHERE fmp.format_id = @formatId
-        AND fmp.active_flag = 1
-        AND fmp.part_no IS NOT NULL
-      ORDER BY LTRIM(RTRIM(fmp.part_no))
+      SELECT
+        LTRIM(RTRIM(pm.part_no)) AS partNo,
+        ISNULL(NULLIF(LTRIM(RTRIM(pm.part_name)), N''), LTRIM(RTRIM(pm.part_no))) AS partName
+      FROM dbo.part_master pm
+      WHERE pm.format_id = @formatId
+        AND pm.active_flag = 1
+      ORDER BY LTRIM(RTRIM(pm.part_no))
     `);
     res.json(rs.recordset);
   } catch (e) {
@@ -564,7 +803,8 @@ app.get("/api/formats/:formatId/header-branding", async (req, res) => {
 
 app.get("/api/references", async (req, res) => {
   const formatId = Number(req.query.formatId);
-  const partNo = normalizePartNo(req.query.partNo);
+  const partNoRaw = String(req.query.partNo || "").trim();
+  const partNo = normalizePartNo(partNoRaw);
   if (!formatId || !partNo) {
     return res.status(400).json({ message: "formatId and partNo are required" });
   }
@@ -575,72 +815,121 @@ app.get("/api/references", async (req, res) => {
     const hasInputMode = schema.hasInputMode;
     const hasCriteriaRange = schema.hasCriteriaRange;
 
-    const drPn = sqlNormPartNoExpr("dr.part_no");
-    const fpmDrPn = sqlNormPartNoExpr("fpm.part_no");
-    const pcrPn = sqlNormPartNoExpr("pcr.part_no");
-    const fpmPcrPn = sqlNormPartNoExpr("fpm.part_no");
-    const pcustPn = sqlNormPartNoExpr("part_no");
-
+    // Avoid sqlNormPartNoExpr JOINs on process_master (timed out ~15s and broke Check Sheet Load).
+    // Filter by format first, match part_no in JS, sort by process display_order in JS.
     const drawingSql = `
         SELECT dr.drawing_ref_id AS drawingRefId, dr.process_code AS processCode, dr.drawing_no AS drawingNo,
-               dr.drawing_name AS drawingName, dr.file_url AS fileUrl, dr.note
+               dr.drawing_name AS drawingName, dr.file_url AS fileUrl, dr.note,
+               LTRIM(RTRIM(dr.part_no)) AS partNoRaw
         FROM dbo.drawing_reference dr
-        LEFT JOIN dbo.process_master fpm
-          ON fpm.format_id = dr.format_id
-          AND ${fpmDrPn} = ${drPn}
-          AND dr.process_code IS NOT NULL
-          AND fpm.process_name = dr.process_code
-        WHERE dr.format_id = @formatId AND ${drPn} = @partNo AND dr.active_flag = 1
-        ORDER BY
-          CASE WHEN dr.process_code IS NULL THEN 0 ELSE 1 END,
-          CASE WHEN dr.process_code IS NULL THEN 0 ELSE COALESCE(fpm.display_order, 2147483646) END,
-          dr.process_code,
-          dr.drawing_no
+        WHERE dr.format_id = @formatId AND dr.active_flag = 1
       `;
     const pointSql = `
         SELECT pcr.point_check_ref_id AS pointCheckRefId, pcr.process_code AS processCode, pcr.check_code AS checkCode,
                pcr.check_point AS pointCheckText, pcr.criteria, pcr.check_method AS checkMethod, pcr.note,
+               LTRIM(RTRIM(pcr.part_no)) AS partNoRaw,
                ${hasInputMode ? "ISNULL(NULLIF(pcr.input_mode, ''), 'OKNG')" : "CAST('OKNG' AS VARCHAR(20))"} AS inputMode
                ${hasCriteriaRange
                   ? ", pcr.criteria_min AS criteriaMin, pcr.criteria_max AS criteriaMax"
                   : ", CAST(NULL AS DECIMAL(18,4)) AS criteriaMin, CAST(NULL AS DECIMAL(18,4)) AS criteriaMax"}
         FROM dbo.point_check_reference pcr
-        LEFT JOIN dbo.process_master fpm
-          ON fpm.format_id = pcr.format_id
-          AND ${fpmPcrPn} = ${pcrPn}
-          AND pcr.process_code IS NOT NULL
-          AND fpm.process_name = pcr.process_code
-        WHERE pcr.format_id = @formatId AND ${pcrPn} = @partNo AND pcr.active_flag = 1
-        ORDER BY
-          CASE WHEN pcr.process_code IS NULL THEN 0 ELSE 1 END,
-          CASE WHEN pcr.process_code IS NULL THEN 0 ELSE COALESCE(fpm.display_order, 2147483646) END,
-          pcr.process_code,
-          pcr.check_code
+        WHERE pcr.format_id = @formatId AND pcr.active_flag = 1
       `;
     const custSql = `
-        SELECT customer_abbrev AS customerAbbrev
+        SELECT customer_abbrev AS customerAbbrev,
+               LTRIM(RTRIM(part_no)) AS partNoRaw
         FROM dbo.part_customer
-        WHERE format_id = @formatId AND ${pcustPn} = @partNo AND active_flag = 1
+        WHERE format_id = @formatId AND active_flag = 1
       `;
-
-    const drawingReq = pool.request().input("formatId", sql.Int, formatId).input("partNo", sql.NVarChar(100), partNo);
-    const pointReq = pool.request().input("formatId", sql.Int, formatId).input("partNo", sql.NVarChar(100), partNo);
-    const custReq = pool.request().input("formatId", sql.Int, formatId).input("partNo", sql.NVarChar(100), partNo);
-
-    const [drawingRs, pointRs, custRs] = await Promise.all([
-      drawingReq.query(drawingSql),
-      pointReq.query(pointSql),
-      custReq.query(custSql)
+    const procSql = `
+        SELECT process_name AS processName, display_order AS displayOrder, LTRIM(RTRIM(part_no)) AS partNoRaw
+        FROM dbo.process_master
+        WHERE format_id = @formatId AND active_flag = 1
+      `;
+    const fmtReq = () => pool.request().input("formatId", sql.Int, formatId);
+    const [drawingRs, pointRs, procRs, custRs] = await Promise.all([
+      fmtReq().query(drawingSql),
+      fmtReq().query(pointSql),
+      fmtReq().query(procSql),
+      fmtReq().query(custSql)
     ]);
+
+    let sopFileUrl = null;
+    try {
+      const sopRs = await pool.request()
+        .input("formatId", sql.Int, formatId)
+        .input("partNo", sql.NVarChar(100), partNo)
+        .query(`
+          SELECT TOP 1 LTRIM(RTRIM(pm.sop_file_url)) AS sopFileUrl
+          FROM dbo.part_master pm
+          WHERE pm.format_id = @formatId
+            AND pm.active_flag = 1
+            AND ${sqlNormPartNoExpr("pm.part_no")} = @partNo
+            AND pm.sop_file_url IS NOT NULL
+            AND LTRIM(RTRIM(pm.sop_file_url)) <> N''
+        `);
+      if (sopRs.recordset.length && sopRs.recordset[0].sopFileUrl != null) {
+        const s = String(sopRs.recordset[0].sopFileUrl).trim();
+        sopFileUrl = s || null;
+      }
+    } catch (_e) {
+      // Column may be missing until sql/338_part_master_sop_file.sql is applied.
+      sopFileUrl = null;
+    }
+
+    const partMatch = (raw) => normalizePartNo(raw) === partNo;
+    const drawings = (drawingRs.recordset || []).filter((r) => partMatch(r.partNoRaw));
+    const pointChecks = (pointRs.recordset || []).filter((r) => partMatch(r.partNoRaw));
+    const custRow = (custRs.recordset || []).find((r) => partMatch(r.partNoRaw));
+    const processOrderByName = new Map();
+    for (const p of procRs.recordset || []) {
+      if (!partMatch(p.partNoRaw)) continue;
+      const name = String(p.processName || "").trim().toUpperCase();
+      if (!name || processOrderByName.has(name)) continue;
+      processOrderByName.set(name, Number(p.displayOrder) || 0);
+    }
+
+    const processSortKey = (processCode) => {
+      const code = String(processCode || "").trim();
+      if (!code) return [0, 0, ""];
+      const ord = processOrderByName.get(code.toUpperCase());
+      return [1, ord == null ? 2147483646 : ord, code.toUpperCase()];
+    };
+
+    drawings.sort((a, b) => {
+      const ka = processSortKey(a.processCode);
+      const kb = processSortKey(b.processCode);
+      for (let i = 0; i < ka.length; i++) {
+        if (ka[i] < kb[i]) return -1;
+        if (ka[i] > kb[i]) return 1;
+      }
+      return String(a.drawingNo || "").localeCompare(String(b.drawingNo || ""), "en");
+    });
+    pointChecks.sort((a, b) => {
+      const ka = processSortKey(a.processCode);
+      const kb = processSortKey(b.processCode);
+      for (let i = 0; i < ka.length; i++) {
+        if (ka[i] < kb[i]) return -1;
+        if (ka[i] > kb[i]) return 1;
+      }
+      return String(a.checkCode || "").localeCompare(String(b.checkCode || ""), "en");
+    });
+
+    const stripPart = (row) => {
+      const { partNoRaw: _drop, ...rest } = row;
+      return rest;
+    };
+
     const customerAbbrev =
-      custRs.recordset.length && custRs.recordset[0].customerAbbrev != null
-        ? String(custRs.recordset[0].customerAbbrev).trim()
-        : null;
+      custRow && custRow.customerAbbrev != null ? String(custRow.customerAbbrev).trim() : null;
+    const customerName = await resolveCustomerNameFromAbbrev(pool, customerAbbrev);
 
     res.json({
-      drawings: drawingRs.recordset,
-      pointChecks: pointRs.recordset,
-      customerAbbrev: customerAbbrev || null
+      drawings: drawings.map(stripPart),
+      pointChecks: pointChecks.map(stripPart),
+      customerAbbrev: customerAbbrev || null,
+      customerName: customerName || null,
+      sopFileUrl: sopFileUrl || null
     });
   } catch (e) {
     res.status(500).json({ message: e.message });
@@ -880,6 +1169,88 @@ app.put("/api/checksheets/:headerId", async (req, res) => {
  * Part numbers that have a saved checksheet header for the format + effective month.
  * Used by Monthly History (all parts) — not the same as process_master catalog parts.
  */
+/**
+ * Bulk Monthly History payload: all sheets for format+month + point-check rules by part.
+ * Avoids N+1 for-month / references calls from the browser.
+ */
+app.get("/api/checksheets/history-month", async (req, res) => {
+  const formatId = Number(req.query.formatId);
+  const effDate = normalizeEffDate(req.query.effDate);
+  if (!formatId || !effDate) {
+    return res.status(400).json({ message: "formatId and effDate are required" });
+  }
+  try {
+    const pool = await getPool();
+    const hRs = await pool
+      .request()
+      .input("formatId", sql.Int, formatId)
+      .input("effDate", sql.Date, effDate)
+      .query(`
+        SELECT header_id AS headerId, LTRIM(RTRIM(part_no)) AS partNoRaw, updated_at AS updatedAt
+        FROM dbo.checksheet_header
+        WHERE format_id = @formatId
+          AND eff_date IS NOT NULL
+          AND YEAR(eff_date) = YEAR(@effDate)
+          AND MONTH(eff_date) = MONTH(@effDate)
+          AND part_no IS NOT NULL AND LTRIM(RTRIM(part_no)) <> N''
+        ORDER BY updated_at DESC, header_id DESC
+      `);
+
+    const latestByPart = new Map();
+    for (const row of hRs.recordset || []) {
+      const p = normalizePartNo(row.partNoRaw);
+      if (!p || latestByPart.has(p)) continue;
+      latestByPart.set(p, row.headerId);
+    }
+    const headerIds = [...latestByPart.values()];
+    const sheets = await getChecksheetDetailsBulk(pool, headerIds);
+
+    const pointChecksByPart = {};
+    const partNos = [...latestByPart.keys()];
+    if (partNos.length) {
+      const schema = await getPointCheckRefSchema(pool);
+      const hasInputMode = schema.hasInputMode;
+      const hasCriteriaRange = schema.hasCriteriaRange;
+      const pointRs = await pool.request()
+        .input("formatId", sql.Int, formatId)
+        .query(`
+          SELECT LTRIM(RTRIM(pcr.part_no)) AS partNoRaw,
+                 pcr.point_check_ref_id AS pointCheckRefId,
+                 pcr.process_code AS processCode,
+                 pcr.check_code AS checkCode,
+                 pcr.check_point AS pointCheckText,
+                 pcr.criteria,
+                 pcr.check_method AS checkMethod,
+                 pcr.note,
+                 ${hasInputMode ? "ISNULL(NULLIF(pcr.input_mode, ''), 'OKNG')" : "CAST('OKNG' AS VARCHAR(20))"} AS inputMode
+                 ${hasCriteriaRange
+                    ? ", pcr.criteria_min AS criteriaMin, pcr.criteria_max AS criteriaMax"
+                    : ", CAST(NULL AS DECIMAL(18,4)) AS criteriaMin, CAST(NULL AS DECIMAL(18,4)) AS criteriaMax"}
+          FROM dbo.point_check_reference pcr
+          WHERE pcr.format_id = @formatId
+            AND pcr.active_flag = 1
+            AND pcr.part_no IS NOT NULL
+            AND LTRIM(RTRIM(pcr.part_no)) <> N''
+        `);
+      const want = new Set(partNos);
+      for (const row of pointRs.recordset || []) {
+        const p = normalizePartNo(row.partNoRaw);
+        if (!p || !want.has(p)) continue;
+        if (!pointChecksByPart[p]) pointChecksByPart[p] = [];
+        pointChecksByPart[p].push(row);
+      }
+    }
+
+    res.json({
+      sheets,
+      pointChecksByPart,
+      partCount: sheets.length
+    });
+  } catch (e) {
+    res.status(500).json({ message: e.message });
+  }
+});
+
 app.get("/api/checksheets/parts-for-month", async (req, res) => {
   const formatId = Number(req.query.formatId);
   const effDate = normalizeEffDate(req.query.effDate);
@@ -958,8 +1329,16 @@ app.get("/api/checksheets/for-month", async (req, res) => {
 
 app.get("/api/checksheets/:headerId", async (req, res) => {
   try {
+    const headerId = Number(req.params.headerId);
+    // Reject non-numeric ids so paths like /history-month are not swallowed as :headerId
+    // when that named route is missing (old deploy) or registered after this one.
+    if (!Number.isFinite(headerId) || headerId < 1) {
+      return res.status(404).json({
+        message: `not found (invalid headerId '${String(req.params.headerId || "")}')`
+      });
+    }
     const pool = await getPool();
-    const detail = await getChecksheetDetail(pool, Number(req.params.headerId));
+    const detail = await getChecksheetDetail(pool, headerId);
     if (!detail) return res.status(404).json({ message: "not found" });
     res.json(detail);
   } catch (e) {
@@ -998,4 +1377,9 @@ app.patch("/api/checksheets/:headerId/status", async (req, res) => {
 const port = Number(process.env.PORT || 3000);
 app.listen(port, () => {
   console.log(`QCCheck API listening on port ${port}`);
+  getPool()
+    .then((pool) => getMsCustTableSql(pool))
+    .catch((e) => {
+      console.warn("[customerLookup] warmup failed:", e && e.message ? e.message : e);
+    });
 });

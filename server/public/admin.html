@@ -3,7 +3,9 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>QC Check — Master Data</title>
+  <title>QC Check — Parts Master</title>
+  <link rel="stylesheet" href="/assets/app-nav.css" />
+  <link rel="stylesheet" href="/assets/pic-session.css" />
   <style>
     :root {
       --bg: #f4f7fb;
@@ -31,6 +33,7 @@
     .sub { color: var(--muted); font-size: 13px; margin: 0; }
     a { color: var(--accent); }
     .toolbar { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px; margin-bottom: 12px; }
+    .parts-list-actions { display: flex; align-items: center; margin: 0 0 12px; }
     .row { display: flex; gap: 12px; flex-wrap: wrap; align-items: flex-end; margin-bottom: 12px; }
     label { display: block; font-size: 12px; color: #334160; margin-bottom: 4px; }
     input, select, textarea {
@@ -315,23 +318,17 @@
     @media (max-width: 900px) { .grid2 { grid-template-columns: 1fr; } .brand-logo { height: 36px; } }
   </style>
 </head>
-<body>
+<body data-pic-login-required="true" data-pic-require-master="true" class="pic-login-pending">
   <div class="app-shell">
     <div class="hero">
       <div class="brand-row">
         <div class="brand-left">
           <img src="/assets/q-finder-logo.png" alt="Q-Finder" class="brand-logo" />
           <div>
-            <h1>Master Data</h1>
+            <h1>Parts Master</h1>
           </div>
         </div>
-        <p class="sub">
-          <a id="checkSheetLink" href="/">CHECK SHEET PROD</a>
-          <span aria-hidden="true"> · </span>
-          <a href="/daily-check-history.html">Monthly History</a>
-          <span aria-hidden="true"> · </span>
-          <strong>Master Data</strong>
-        </p>
+        <p class="sub"><span data-app-nav data-nav-current="parts"></span></p>
       </div>
     </div>
     <div class="toolbar">
@@ -345,57 +342,8 @@
       <div id="catalogMsg" class="err" style="display:none;"></div>
     </div>
 
-  <div class="panel" style="margin-top:0;">
-    <h2>Check Sheet header master</h2>
-    <div class="row">
-      <div><label>Company name</label><input id="brandCompany" placeholder="e.g. PT YAN JIN INDONESIA" style="width:320px;" maxlength="200" disabled /></div>
-      <div><label>Department name</label><input id="brandDept" placeholder="e.g. Production Department" style="width:260px;" maxlength="200" disabled /></div>
-      <div><label>Logo URL</label><input id="brandLogo" placeholder="e.g. /drawings/UACJ_logo.png" style="width:320px;" maxlength="500" disabled /></div>
-      <div>
-        <label>Logo file</label>
-        <div class="file-pick">
-          <input id="brandLogoFile" class="visually-hidden" type="file" accept="image/*" disabled />
-          <button type="button" id="pickBrandLogoFile" disabled>Choose file</button>
-          <span id="brandLogoFileName" class="file-name">No file chosen</span>
-        </div>
-      </div>
-      <button type="button" id="btnUploadBrandLogo" disabled>Upload logo</button>
-      <button type="button" id="btnSaveBranding" disabled>Save header master</button>
-    </div>
-    <div id="brandingMsg" class="err" style="display:none;"></div>
-    <div id="brandingOk" class="ok" style="display:none;"></div>
-  </div>
-
-  <div class="panel" style="margin-top:12px;">
-    <h2>Machine master</h2>
-    <p class="muted">Checklist Machine No field uses these rows as suggestions, ordered by Display order.</p>
-    <div id="machineMsg" class="err" style="display:none;"></div>
-    <table id="machineTable">
-      <thead><tr><th>Machine No</th><th>Machine name</th><th>Order</th><th>Active</th><th></th></tr></thead>
-      <tbody></tbody>
-    </table>
-    <div class="row" style="margin-top:8px;">
-      <div><label>New machine no</label><input id="newMachineNo" placeholder="e.g. M-01" style="width:120px;" maxlength="100" /></div>
-      <div><label>New machine name</label><input id="newMachineName" placeholder="e.g. Press 200T" style="width:220px;" maxlength="200" /></div>
-      <button type="button" id="btnAddMachine">Add machine</button>
-      <button type="button" id="btnReloadMachines">Reload machines</button>
-    </div>
-  </div>
-
-  <div class="panel" style="margin-top:12px;">
-    <h2>PIC master</h2>
-    <p class="muted">Checklist PIC field uses these rows as suggestions, ordered by Display order.</p>
-    <div id="picMsg" class="err" style="display:none;"></div>
-    <table id="picTable">
-      <thead><tr><th>PIC No</th><th>PIC name</th><th>Order</th><th>Active</th><th></th></tr></thead>
-      <tbody></tbody>
-    </table>
-    <div class="row" style="margin-top:8px;">
-      <div><label>New PIC no</label><input id="newPicNo" placeholder="e.g. JD01" style="width:120px;" maxlength="100" /></div>
-      <div><label>New PIC name</label><input id="newPicName" placeholder="e.g. John Doe" style="width:220px;" maxlength="200" /></div>
-      <button type="button" id="btnAddPic">Add PIC</button>
-      <button type="button" id="btnReloadPics">Reload PICs</button>
-    </div>
+  <div class="parts-list-actions">
+    <button type="button" id="btnPartsList">Parts List</button>
   </div>
 
   <div class="grid2">
@@ -429,8 +377,28 @@
       <button type="button" id="btnSavePartName">Save name</button>
     </div>
     <div class="row">
-      <div><label>Customer abbrev (header)</label><input id="editCustomerAbbrev" placeholder="e.g. YEMI" style="width:140px;" maxlength="50" /></div>
+      <div><label>Customer abbrev (→ ms_cust)</label><input id="editCustomerAbbrev" placeholder="e.g. YEMI / JVC / TOA" style="width:140px;" maxlength="50" /></div>
       <button type="button" id="btnSaveCustomerAbbrev">Save</button>
+      <div style="flex:1;min-width:200px;color:#445;font-size:12px;">
+        Formal name: <span id="editCustomerNameResolved">-</span>
+      </div>
+    </div>
+    <div class="row" style="align-items:flex-end;">
+      <div style="flex:1;min-width:240px;">
+        <label>SOP file (Check Sheet)</label>
+        <input id="editSopUrl" readonly placeholder="No SOP uploaded" style="width:100%;" />
+      </div>
+      <div>
+        <label>Upload</label>
+        <div class="file-pick">
+          <input id="sopFile" class="visually-hidden" type="file" accept=".pdf,.png,.jpg,.jpeg,.gif,.webp,.doc,.docx,.xls,.xlsx,.ppt,.pptx,application/pdf,image/*" />
+          <button type="button" id="pickSopFile">Choose file</button>
+          <span id="sopFileName" class="file-name">No file chosen</span>
+        </div>
+      </div>
+      <button type="button" id="btnUploadSop">Upload SOP</button>
+      <button type="button" id="btnOpenSop">Open</button>
+      <button type="button" id="btnClearSop" class="btn-del">Clear</button>
     </div>
 
     <h3 style="margin-top:16px;">Processes</h3>
@@ -491,6 +459,9 @@
   </div>
   </div>
 
+  <script src="/vendor/exceljs.min.js"></script>
+  <script src="/assets/pic-session.js"></script>
+  <script src="/assets/app-nav.js"></script>
   <script>
     let formats = [];
     let formatId = null;
@@ -543,7 +514,10 @@
 
     /** Empty process / drawing / point-check tables (e.g. after part-detail API failure). */
     function emptyAdminDetailTables() {
-      document.getElementById("editCustomerAbbrev").value = "";
+      const custAbbrevEl = document.getElementById("editCustomerAbbrev");
+      if (custAbbrevEl) custAbbrevEl.value = "";
+      const custResolvedEl = document.getElementById("editCustomerNameResolved");
+      if (custResolvedEl) custResolvedEl.textContent = "-";
       document.getElementById("drProc").innerHTML = buildProcessOptionsHtml("", false);
       document.getElementById("pcProc").innerHTML = buildProcessOptionsHtml("", false);
       const pt = document.querySelector("#procTable tbody");
@@ -601,159 +575,8 @@
         formatId = formats[0].formatId;
         sel.value = String(formatId);
       }
-    }
-
-    let machineRows = [];
-    let picRows = [];
-
-    async function loadMachines() {
-      showErr("machineMsg", "");
-      const res = await fetch("/api/admin/machines");
-      const data = await res.json().catch(() => ([]));
-      if (!res.ok) {
-        machineRows = [];
-        renderMachineTable();
-        showErr("machineMsg", data.message || JSON.stringify(data));
-        return;
-      }
-      machineRows = Array.isArray(data) ? data : [];
-      renderMachineTable();
-    }
-
-    function renderMachineTable() {
-      const tb = document.querySelector("#machineTable tbody");
-      if (!tb) return;
-      tb.innerHTML = machineRows.map((m) => {
-        const id = Number(m.machineMasterId);
-        const noEsc = escapeHtml(String(m.machineNo || ""));
-        const nameEsc = escapeHtml(String(m.machineName || ""));
-        return `<tr data-mid="${id}">
-          <td><input class="mm-no" value="${noEsc}" style="width:100%;max-width:140px;" maxlength="100" /></td>
-          <td><input class="mm-name" value="${nameEsc}" style="width:100%;max-width:260px;" maxlength="200" /></td>
-          <td><input class="mm-ord" type="number" min="0" step="1" value="${Number(m.displayOrder) || 0}" style="width:72px;" /></td>
-          <td><input class="mm-act" type="checkbox" ${m.activeFlag ? "checked" : ""} /></td>
-          <td class="row-actions">
-            <button type="button" class="btn-mm-save">Save</button>
-            <button type="button" class="btn-mm-del btn-del">Delete</button>
-          </td>
-        </tr>`;
-      }).join("");
-      tb.querySelectorAll(".btn-mm-save").forEach((btn) => {
-        btn.onclick = () => {
-          const tr = btn.closest("tr");
-          if (!tr) return;
-          runActionWithButtonFeedback(btn, async () => {
-            const mid = Number(tr.dataset.mid);
-            const machineNo = tr.querySelector(".mm-no")?.value ?? "";
-            const machineName = tr.querySelector(".mm-name")?.value ?? "";
-            const displayOrder = tr.querySelector(".mm-ord")?.value ?? "";
-            const activeFlag = !!tr.querySelector(".mm-act")?.checked;
-            const res = await fetch(`/api/admin/machines/${encodeURIComponent(mid)}`, {
-              method: "PATCH",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ machineNo, machineName, displayOrder, activeFlag })
-            });
-            const data = await res.json().catch(() => ({}));
-            if (!res.ok) {
-              showErr("machineMsg", data.message || res.status);
-              return;
-            }
-            await loadMachines();
-          });
-        };
-      });
-      tb.querySelectorAll(".btn-mm-del").forEach((btn) => {
-        btn.onclick = () => {
-          const tr = btn.closest("tr");
-          if (!tr) return;
-          const mid = Number(tr.dataset.mid);
-          if (!mid || !window.confirm("Delete this machine row?")) return;
-          runActionWithButtonFeedback(btn, async () => {
-            const res = await fetch(`/api/admin/machines/${encodeURIComponent(mid)}`, { method: "DELETE" });
-            const data = await res.json().catch(() => ({}));
-            if (!res.ok) {
-              showErr("machineMsg", data.message || res.status);
-              return;
-            }
-            await loadMachines();
-          });
-        };
-      });
-    }
-
-    async function loadPics() {
-      showErr("picMsg", "");
-      const res = await fetch("/api/admin/pics");
-      const data = await res.json().catch(() => ([]));
-      if (!res.ok) {
-        picRows = [];
-        renderPicTable();
-        showErr("picMsg", data.message || JSON.stringify(data));
-        return;
-      }
-      picRows = Array.isArray(data) ? data : [];
-      renderPicTable();
-    }
-
-    function renderPicTable() {
-      const tb = document.querySelector("#picTable tbody");
-      if (!tb) return;
-      tb.innerHTML = picRows.map((p) => {
-        const id = Number(p.picMasterId);
-        const noEsc = escapeHtml(String(p.picNo || ""));
-        const nameEsc = escapeHtml(String(p.picName || ""));
-        return `<tr data-pid="${id}">
-          <td><input class="picm-no" value="${noEsc}" style="width:100%;max-width:140px;" maxlength="100" /></td>
-          <td><input class="picm-name" value="${nameEsc}" style="width:100%;max-width:260px;" maxlength="200" /></td>
-          <td><input class="picm-ord" type="number" min="0" step="1" value="${Number(p.displayOrder) || 0}" style="width:72px;" /></td>
-          <td><input class="picm-act" type="checkbox" ${p.activeFlag ? "checked" : ""} /></td>
-          <td class="row-actions">
-            <button type="button" class="btn-picm-save">Save</button>
-            <button type="button" class="btn-picm-del btn-del">Delete</button>
-          </td>
-        </tr>`;
-      }).join("");
-      tb.querySelectorAll(".btn-picm-save").forEach((btn) => {
-        btn.onclick = () => {
-          const tr = btn.closest("tr");
-          if (!tr) return;
-          runActionWithButtonFeedback(btn, async () => {
-            const pid = Number(tr.dataset.pid);
-            const picNo = tr.querySelector(".picm-no")?.value ?? "";
-            const picName = tr.querySelector(".picm-name")?.value ?? "";
-            const displayOrder = tr.querySelector(".picm-ord")?.value ?? "";
-            const activeFlag = !!tr.querySelector(".picm-act")?.checked;
-            const res = await fetch(`/api/admin/pics/${encodeURIComponent(pid)}`, {
-              method: "PATCH",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ picNo, picName, displayOrder, activeFlag })
-            });
-            const data = await res.json().catch(() => ({}));
-            if (!res.ok) {
-              showErr("picMsg", data.message || res.status);
-              return;
-            }
-            await loadPics();
-          });
-        };
-      });
-      tb.querySelectorAll(".btn-picm-del").forEach((btn) => {
-        btn.onclick = () => {
-          const tr = btn.closest("tr");
-          if (!tr) return;
-          const pid = Number(tr.dataset.pid);
-          if (!pid || !window.confirm("Delete this PIC row?")) return;
-          runActionWithButtonFeedback(btn, async () => {
-            const res = await fetch(`/api/admin/pics/${encodeURIComponent(pid)}`, { method: "DELETE" });
-            const data = await res.json().catch(() => ({}));
-            if (!res.ok) {
-              showErr("picMsg", data.message || res.status);
-              return;
-            }
-            await loadPics();
-          });
-        };
-      });
+      sel.disabled = false;
+      document.getElementById("reloadCatalog").disabled = false;
     }
 
     async function loadCatalog() {
@@ -804,19 +627,103 @@
       }
     }
 
-    async function loadHeaderBranding() {
-      showErr("brandingMsg", "");
-      showErr("brandingOk", "");
-      if (!formatId) return;
-      const res = await fetch(`/api/admin/header-branding?formatId=${encodeURIComponent(formatId)}`);
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        showErr("brandingMsg", data.message || res.status);
+    function formatPartsListDate(value) {
+      if (value == null || value === "") return "";
+      const text = String(value);
+      const iso = text.match(/^(\d{4})-(\d{2})-(\d{2})/);
+      if (iso) return `${iso[1]}-${iso[2]}-${iso[3]}`;
+      const date = new Date(value);
+      if (Number.isNaN(date.getTime())) return text;
+      return [
+        date.getFullYear(),
+        String(date.getMonth() + 1).padStart(2, "0"),
+        String(date.getDate()).padStart(2, "0")
+      ].join("-");
+    }
+
+    async function downloadPartsList() {
+      showErr("catalogMsg", "");
+      if (!window.ExcelJS) {
+        throw new Error("Excel export library could not be loaded.");
+      }
+      if (!catalogParts.length) {
+        showErr("catalogMsg", "There are no parts to export for the selected format.");
         return;
       }
-      document.getElementById("brandCompany").value = data.companyName || "";
-      document.getElementById("brandDept").value = data.departmentName || "";
-      document.getElementById("brandLogo").value = data.logoUrl || "";
+
+      const workbook = new ExcelJS.Workbook();
+      workbook.creator = "QCCheck";
+      workbook.created = new Date();
+      const ws = workbook.addWorksheet("Parts List", {
+        pageSetup: {
+          paperSize: 9,
+          orientation: "portrait",
+          fitToPage: true,
+          fitToWidth: 1,
+          fitToHeight: 0,
+          margins: { left: 0.3, right: 0.3, top: 0.4, bottom: 0.4, header: 0.2, footer: 0.2 }
+        }
+      });
+      ws.columns = [
+        { header: "PARTS CODE", key: "partNo", width: 24 },
+        { header: "PARTS NAME", key: "partName", width: 38 },
+        { header: "CUSTOMER", key: "customer", width: 20 },
+        { header: "登録日", key: "createdAt", width: 16 }
+      ];
+      for (const part of catalogParts) {
+        ws.addRow({
+          partNo: part.partNo || "",
+          partName: part.partName || "",
+          customer: part.customer || "",
+          createdAt: formatPartsListDate(part.createdAt)
+        });
+      }
+
+      const thin = { style: "thin", color: { argb: "FFB8C6D9" } };
+      const border = { top: thin, left: thin, bottom: thin, right: thin };
+      ws.getRow(1).height = 24;
+      ws.getRow(1).eachCell((cell) => {
+        cell.font = { name: "Arial", size: 10, bold: true, color: { argb: "FFFFFFFF" } };
+        cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF355B88" } };
+        cell.alignment = { vertical: "middle", horizontal: "center" };
+        cell.border = border;
+      });
+      for (let rowNo = 2; rowNo <= ws.rowCount; rowNo++) {
+        ws.getRow(rowNo).eachCell({ includeEmpty: true }, (cell, colNo) => {
+          cell.font = { name: "Arial", size: 10 };
+          cell.alignment = {
+            vertical: "middle",
+            horizontal: colNo === 4 ? "center" : "left"
+          };
+          cell.border = border;
+          if (rowNo % 2 === 0) {
+            cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFF4F7FB" } };
+          }
+        });
+      }
+      ws.views = [{ state: "frozen", ySplit: 1, showGridLines: false }];
+      ws.autoFilter = { from: "A1", to: `D${ws.rowCount}` };
+      ws.pageSetup.printArea = `A1:D${ws.rowCount}`;
+      ws.headerFooter.oddFooter = "&LParts List&CPage &P of &N";
+
+      const selectedFormat = formats.find((f) => Number(f.formatId) === Number(formatId));
+      const formatCode = selectedFormat && selectedFormat.formatCode ? selectedFormat.formatCode : "Format";
+      const safeFormatCode = String(formatCode).replace(/[\\/:*?"<>|]/g, "_");
+      const dateStamp = new Date().toISOString().slice(0, 10).replace(/-/g, "");
+      const fileName = `Parts_List_${safeFormatCode}_${dateStamp}.xlsx`;
+      const buffer = await workbook.xlsx.writeBuffer();
+      const blob = new Blob(
+        [buffer],
+        { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }
+      );
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = fileName;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
     }
 
     function escapeHtml(s) {
@@ -825,13 +732,12 @@
 
     /** Deep link to Check Sheet with current format + catalog part (when Open / resolved in Parts). */
     function updateCheckSheetHref() {
-      const a = document.getElementById("checkSheetLink");
-      if (!a) return;
+      if (!window.AppNav) return;
       if (!formatId || !selectedPart) {
-        a.href = "/";
+        window.AppNav.updateCheckSheetHref("/");
         return;
       }
-      a.href = `/?formatId=${encodeURIComponent(formatId)}&partNo=${encodeURIComponent(selectedPart)}`;
+      window.AppNav.updateCheckSheetHref(`/?formatId=${encodeURIComponent(formatId)}&partNo=${encodeURIComponent(selectedPart)}`);
     }
 
     /**
@@ -912,7 +818,7 @@
 
     async function uploadImageFile(type, file, errElId) {
       if (!file) {
-        showErr(errElId, "Select an image file first.");
+        showErr(errElId, type === "sop" ? "Select an SOP file first." : "Select an image file first.");
         return null;
       }
       const fd = new FormData();
@@ -930,7 +836,7 @@
     }
 
     async function deletePartFromCatalog(partNo) {
-      const msg = `Delete part "${partNo}" and ALL related data (processes, drawings, point checks, customer abbrev, and every saved checksheet for this part)? This cannot be undone.`;
+      const msg = `Delete part "${partNo}" and ALL related data (processes, drawings, point checks, customer, and every saved checksheet for this part)? This cannot be undone.`;
       if (!confirm(msg)) return;
       showErr("catalogMsg", "");
       const res = await fetch(
@@ -1000,7 +906,16 @@
         return;
       }
 
-      document.getElementById("editCustomerAbbrev").value = data.customerAbbrev != null ? data.customerAbbrev : "";
+      document.getElementById("editCustomerAbbrev").value =
+        data.customerAbbrev != null ? String(data.customerAbbrev).trim() : "";
+      document.getElementById("editCustomerNameResolved").textContent =
+        data.customerName != null && String(data.customerName).trim() !== ""
+          ? String(data.customerName).trim()
+          : "-";
+      const sopUrl = data.sopFileUrl != null ? String(data.sopFileUrl).trim() : "";
+      document.getElementById("editSopUrl").value = sopUrl;
+      document.getElementById("sopFileName").textContent = "No file chosen";
+      document.getElementById("sopFile").value = "";
 
       const p = catalogParts.find(x => x.partNo === selectedPart);
       const procs = p ? p.processes : [];
@@ -1220,12 +1135,16 @@
       selectedPart = null;
       document.getElementById("detailPanel").style.display = "none";
       updateCheckSheetHref();
-      loadHeaderBranding();
       loadCatalog();
     };
 
     document.getElementById("reloadCatalog").onclick = () => {
       runActionWithButtonFeedback("reloadCatalog", loadCatalog);
+    };
+    document.getElementById("btnPartsList").onclick = () => {
+      runActionWithButtonFeedback("btnPartsList", downloadPartsList).catch((e) => {
+        showErr("catalogMsg", e && e.message ? e.message : String(e));
+      });
     };
     const partsSelectInputEl = document.getElementById("partsSelect");
     partsSelectInputEl.onchange = () => {
@@ -1278,43 +1197,6 @@
         await deletePartFromCatalog(partNo);
       });
     };
-    document.getElementById("btnSaveBranding").onclick = () => {
-      runActionWithButtonFeedback("btnSaveBranding", async () => {
-        showErr("brandingMsg", "");
-        showErr("brandingOk", "");
-        const companyName = document.getElementById("brandCompany").value.trim();
-        const departmentName = document.getElementById("brandDept").value.trim();
-        const logoUrl = document.getElementById("brandLogo").value.trim();
-        const res = await fetch(`/api/admin/header-branding?formatId=${encodeURIComponent(formatId)}`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ companyName, departmentName, logoUrl })
-        });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) {
-          showErr("brandingMsg", data.message || res.status);
-          return;
-        }
-        const ok = document.getElementById("brandingOk");
-        ok.textContent = "Saved";
-        ok.style.display = "block";
-        setTimeout(() => { ok.style.display = "none"; }, 1800);
-      });
-    };
-    document.getElementById("btnUploadBrandLogo").onclick = () => {
-      runActionWithButtonFeedback("btnUploadBrandLogo", async () => {
-        showErr("brandingMsg", "");
-        const file = document.getElementById("brandLogoFile").files[0];
-        const fileUrl = await uploadImageFile("logo", file, "brandingMsg");
-        if (!fileUrl) return;
-        document.getElementById("brandLogo").value = fileUrl;
-        const ok = document.getElementById("brandingOk");
-        ok.textContent = `Uploaded: ${fileUrl}`;
-        ok.style.display = "block";
-        setTimeout(() => { ok.style.display = "none"; }, 2400);
-      });
-    };
-
     document.getElementById("btnAddPart").onclick = () => {
       runActionWithButtonFeedback("btnAddPart", async () => {
         showErr("catalogMsg", "");
@@ -1369,6 +1251,64 @@
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) { showErr("detailMsg", data.message || res.status); return; }
+        flashOk();
+        await refreshDetail();
+      });
+    };
+
+    async function savePartSopUrl(sopFileUrl) {
+      const res = await fetch(
+        `/api/admin/parts/${encodeURIComponent(selectedPart)}/sop?formatId=${encodeURIComponent(formatId)}`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ sopFileUrl })
+        }
+      );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.message || res.status);
+      return data;
+    }
+
+    document.getElementById("pickSopFile").onclick = () => {
+      document.getElementById("sopFile").click();
+    };
+    document.getElementById("sopFile").onchange = () => {
+      const f = document.getElementById("sopFile").files && document.getElementById("sopFile").files[0];
+      document.getElementById("sopFileName").textContent = f ? f.name : "No file chosen";
+    };
+    document.getElementById("btnUploadSop").onclick = () => {
+      runActionWithButtonFeedback("btnUploadSop", async () => {
+        showErr("detailMsg", "");
+        if (!selectedPart) {
+          showErr("detailMsg", "No part is open.");
+          return;
+        }
+        const file = document.getElementById("sopFile").files && document.getElementById("sopFile").files[0];
+        const fileUrl = await uploadImageFile("sop", file, "detailMsg");
+        if (!fileUrl) return;
+        await savePartSopUrl(fileUrl);
+        flashOk();
+        await refreshDetail();
+      });
+    };
+    document.getElementById("btnOpenSop").onclick = () => {
+      const url = String(document.getElementById("editSopUrl").value || "").trim();
+      if (!url) {
+        showErr("detailMsg", "No SOP file for this part.");
+        return;
+      }
+      window.open(url, "_blank", "noopener,noreferrer");
+    };
+    document.getElementById("btnClearSop").onclick = () => {
+      runActionWithButtonFeedback("btnClearSop", async () => {
+        showErr("detailMsg", "");
+        if (!selectedPart) {
+          showErr("detailMsg", "No part is open.");
+          return;
+        }
+        if (!confirm("Clear SOP file for this part?")) return;
+        await savePartSopUrl(null);
         flashOk();
         await refreshDetail();
       });
@@ -1454,60 +1394,6 @@
       });
     };
 
-    document.getElementById("btnReloadMachines").onclick = () => {
-      runActionWithButtonFeedback("btnReloadMachines", loadMachines);
-    };
-    document.getElementById("btnAddMachine").onclick = () => {
-      runActionWithButtonFeedback("btnAddMachine", async () => {
-        const machineNo = document.getElementById("newMachineNo").value.trim();
-        const machineName = document.getElementById("newMachineName").value.trim();
-        if (!machineNo || !machineName) {
-          showErr("machineMsg", "Machine no and machine name are required.");
-          return;
-        }
-        const res = await fetch("/api/admin/machines", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ machineNo, machineName })
-        });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) {
-          showErr("machineMsg", data.message || res.status);
-          return;
-        }
-        document.getElementById("newMachineNo").value = "";
-        document.getElementById("newMachineName").value = "";
-        await loadMachines();
-      });
-    };
-
-    document.getElementById("btnReloadPics").onclick = () => {
-      runActionWithButtonFeedback("btnReloadPics", loadPics);
-    };
-    document.getElementById("btnAddPic").onclick = () => {
-      runActionWithButtonFeedback("btnAddPic", async () => {
-        const picNo = document.getElementById("newPicNo").value.trim();
-        const picName = document.getElementById("newPicName").value.trim();
-        if (!picNo || !picName) {
-          showErr("picMsg", "PIC no and PIC name are required.");
-          return;
-        }
-        const res = await fetch("/api/admin/pics", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ picNo, picName })
-        });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) {
-          showErr("picMsg", data.message || res.status);
-          return;
-        }
-        document.getElementById("newPicNo").value = "";
-        document.getElementById("newPicName").value = "";
-        await loadPics();
-      });
-    };
-
     function readAdminOpenQuery() {
       let partNo = "";
       let formatIdFromUrl = null;
@@ -1525,13 +1411,11 @@
       return { partNo, formatIdFromUrl };
     }
 
+    function startAdminPage() {
     (async () => {
-      bindFilePicker("brandLogoFile", "pickBrandLogoFile", "brandLogoFileName");
       bindFilePicker("drFile", "pickDrFile", "drFileName");
       const openQ = readAdminOpenQuery();
       await loadFormats();
-      await loadMachines();
-      await loadPics();
       if (
         openQ.formatIdFromUrl != null &&
         Array.isArray(formats) &&
@@ -1541,7 +1425,6 @@
         const fmtSel = document.getElementById("formatSel");
         if (fmtSel) fmtSel.value = String(formatId);
       }
-      await loadHeaderBranding();
       await loadCatalog();
       if (openQ.partNo && formatId) {
         const resolved = resolvePartNoInput(openQ.partNo) || openQ.partNo;
@@ -1557,6 +1440,12 @@
         }
       }
     })();
+    }
+    if (document.body.classList.contains("pic-login-pending")) {
+      window.addEventListener("pic-session-ready", startAdminPage, { once: true });
+    } else {
+      startAdminPage();
+    }
   </script>
 </body>
 </html>

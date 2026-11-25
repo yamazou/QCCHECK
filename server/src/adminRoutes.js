@@ -2,6 +2,11 @@
  * Master data admin API (parts, processes, drawings, point checks).
  */
 
+const {
+  resolveCustomerNameFromAbbrev,
+  sqlOuterApplyCustomerName
+} = require("./customerLookup");
+
 function registerAdminRoutes(app, sql, getPool) {
   function normalizePartNo(input) {
     let s = String(input || "").trim();
@@ -61,6 +66,14 @@ function registerAdminRoutes(app, sql, getPool) {
       return /pic_master/i.test(msg) || /UQ_pic_master_no/i.test(msg);
     }
     return /UQ_pic_master_no/i.test(msg) || (/duplicate key/i.test(msg) && /pic_master/i.test(msg));
+  }
+
+  function isPicMasterLoginIdUniqueViolation(err) {
+    const msg = String(err?.message ?? "");
+    if (isSqlUniqueConstraintError(err)) {
+      return /UQ_pic_master_login_id/i.test(msg);
+    }
+    return /UQ_pic_master_login_id/i.test(msg) || (/duplicate key/i.test(msg) && /login_id/i.test(msg));
   }
 
   /** part_master UNIQUE (format_id, part_no) */
@@ -135,18 +148,61 @@ function registerAdminRoutes(app, sql, getPool) {
     if (!formatId) return res.status(400).json({ message: "formatId is required" });
     try {
       const pool = await getPool();
-      const nameRs = await pool.request()
-        .input("formatId", sql.Int, formatId)
-        .query(`
+      const catalogSqlWithMsCust = `
           IF OBJECT_ID('dbo.part_master', 'U') IS NULL
           BEGIN
             THROW 50001, 'part_master table not found. Run sql/17_part_master.sql first.', 1;
           END
-          SELECT pm.part_no AS partNo, pm.part_name AS partName
+          SELECT
+            pm.part_no AS partNo,
+            pm.part_name AS partName,
+            CASE
+              WHEN pcust.active_flag = 1 THEN
+                COALESCE(
+                  NULLIF(LTRIM(RTRIM(mc.customerName)), N''),
+                  NULLIF(LTRIM(RTRIM(pcust.customer_abbrev)), N'')
+                )
+              ELSE NULL
+            END AS customer,
+            pm.created_at AS createdAt
           FROM dbo.part_master pm
+          LEFT JOIN dbo.part_customer pcust
+            ON pcust.format_id = pm.format_id
+           AND UPPER(LTRIM(RTRIM(pcust.part_no))) = UPPER(LTRIM(RTRIM(pm.part_no)))
+          ${sqlOuterApplyCustomerName("pcust.customer_abbrev", "mc")}
           WHERE pm.format_id = @formatId AND pm.active_flag = 1
           ORDER BY pm.part_no
-        `);
+        `;
+      const catalogSqlAbbrevOnly = `
+          IF OBJECT_ID('dbo.part_master', 'U') IS NULL
+          BEGIN
+            THROW 50001, 'part_master table not found. Run sql/17_part_master.sql first.', 1;
+          END
+          SELECT
+            pm.part_no AS partNo,
+            pm.part_name AS partName,
+            CASE
+              WHEN pcust.active_flag = 1 THEN pcust.customer_abbrev
+              ELSE NULL
+            END AS customer,
+            pm.created_at AS createdAt
+          FROM dbo.part_master pm
+          LEFT JOIN dbo.part_customer pcust
+            ON pcust.format_id = pm.format_id
+           AND UPPER(LTRIM(RTRIM(pcust.part_no))) = UPPER(LTRIM(RTRIM(pm.part_no)))
+          WHERE pm.format_id = @formatId AND pm.active_flag = 1
+          ORDER BY pm.part_no
+        `;
+      let nameRs;
+      try {
+        nameRs = await pool.request()
+          .input("formatId", sql.Int, formatId)
+          .query(catalogSqlWithMsCust);
+      } catch (_e) {
+        nameRs = await pool.request()
+          .input("formatId", sql.Int, formatId)
+          .query(catalogSqlAbbrevOnly);
+      }
       const nameByPart = {};
       for (const r of nameRs.recordset) {
         nameByPart[r.partNo] = r.partName || r.partNo;
@@ -169,6 +225,8 @@ function registerAdminRoutes(app, sql, getPool) {
         partMap.set(pn, {
           partNo: pn,
           partName: r.partName || pn,
+          customer: r.customer == null ? "" : String(r.customer).trim(),
+          createdAt: r.createdAt || null,
           processes: []
         });
       }
@@ -178,6 +236,8 @@ function registerAdminRoutes(app, sql, getPool) {
           partMap.set(pn, {
             partNo: pn,
             partName: nameByPart[pn] || pn,
+            customer: "",
+            createdAt: null,
             processes: []
           });
         }
@@ -364,23 +424,97 @@ function registerAdminRoutes(app, sql, getPool) {
               pcr.process_code,
               UPPER(LTRIM(RTRIM(ISNULL(pcr.check_code, N''))))
           `);
-      const cust = await pool.request()
-        .input("formatId", sql.Int, formatId)
-        .input("partNo", sql.NVarChar(100), partNo)
-        .query(`
-          SELECT customer_abbrev AS customerAbbrev
-          FROM dbo.part_customer pcust
-          WHERE pcust.format_id = @formatId AND ${sqlNormalizedPartNoExpr("pcust")} = @partNo AND pcust.active_flag = 1
-        `);
-      const customerAbbrev =
-        cust.recordset.length && cust.recordset[0].customerAbbrev != null
-          ? String(cust.recordset[0].customerAbbrev).trim()
-          : null;
+      let customerAbbrev = null;
+      let customerName = null;
+      try {
+        const cust = await pool.request()
+          .input("formatId", sql.Int, formatId)
+          .input("partNo", sql.NVarChar(100), partNo)
+          .query(`
+            SELECT customer_abbrev AS customerAbbrev
+            FROM dbo.part_customer pcust
+            WHERE pcust.format_id = @formatId AND ${sqlNormalizedPartNoExpr("pcust")} = @partNo AND pcust.active_flag = 1
+          `);
+        if (cust.recordset.length && cust.recordset[0].customerAbbrev != null) {
+          customerAbbrev = String(cust.recordset[0].customerAbbrev).trim() || null;
+        }
+        customerName = await resolveCustomerNameFromAbbrev(pool, customerAbbrev);
+      } catch (_e) {
+        /* ignore */
+      }
+
+      let sopFileUrl = null;
+      try {
+        const sop = await pool.request()
+          .input("formatId", sql.Int, formatId)
+          .input("partNo", sql.NVarChar(100), partNo)
+          .query(`
+            IF COL_LENGTH('dbo.part_master', 'sop_file_url') IS NULL
+              SELECT CAST(NULL AS NVARCHAR(500)) AS sopFileUrl WHERE 1 = 0;
+            ELSE
+              SELECT TOP 1 LTRIM(RTRIM(pm.sop_file_url)) AS sopFileUrl
+              FROM dbo.part_master pm
+              WHERE pm.format_id = @formatId
+                AND ${sqlNormalizedPartNoExpr("pm")} = @partNo
+                AND pm.active_flag = 1;
+          `);
+        if (sop.recordset.length && sop.recordset[0].sopFileUrl != null) {
+          const s = String(sop.recordset[0].sopFileUrl).trim();
+          sopFileUrl = s || null;
+        }
+      } catch (_e) {
+        sopFileUrl = null;
+      }
+
       res.json({
         drawings: rowsForJson(dr.recordset),
         pointChecks: rowsForJson(pc.recordset),
-        customerAbbrev: customerAbbrev || null
+        customerAbbrev: customerAbbrev || null,
+        customerName: customerName || null,
+        sopFileUrl
       });
+    } catch (e) {
+      res.status(500).json({ message: e.message });
+    }
+  });
+
+  /** Save / clear SOP file URL for a part. */
+  app.patch("/api/admin/parts/:partNo/sop", async (req, res) => {
+    const partNo = normalizePartNo(req.params.partNo);
+    const formatId = Number(req.query.formatId);
+    const raw = (req.body || {}).sopFileUrl;
+    const sopFileUrl =
+      raw === undefined || raw === null ? null : String(raw).trim() || null;
+    if (!formatId || !partNo) {
+      return res.status(400).json({ message: "formatId query and partNo are required" });
+    }
+    try {
+      const pool = await getPool();
+      const rs = await pool.request()
+        .input("formatId", sql.Int, formatId)
+        .input("partNo", sql.NVarChar(100), partNo)
+        .input("sopFileUrl", sql.NVarChar(500), sopFileUrl)
+        .query(`
+          IF OBJECT_ID('dbo.part_master', 'U') IS NULL
+          BEGIN
+            THROW 50001, 'part_master table not found. Run sql/17_part_master.sql first.', 1;
+          END
+          IF COL_LENGTH('dbo.part_master', 'sop_file_url') IS NULL
+          BEGIN
+            THROW 50002, 'sop_file_url column not found. Run sql/338_part_master_sop_file.sql first.', 1;
+          END
+
+          UPDATE dbo.part_master
+          SET sop_file_url = @sopFileUrl, updated_at = SYSDATETIME()
+          WHERE format_id = @formatId
+            AND ${sqlNormalizedPartNoExpr("part_master")} = @partNo
+          ;
+          SELECT @@ROWCOUNT AS n;
+        `);
+      if (!rs.recordset[0] || Number(rs.recordset[0].n) === 0) {
+        return res.status(404).json({ message: "part not found" });
+      }
+      res.json({ ok: true, sopFileUrl });
     } catch (e) {
       res.status(500).json({ message: e.message });
     }
@@ -1039,7 +1173,7 @@ function registerAdminRoutes(app, sql, getPool) {
     }
   });
 
-  /** Customer abbrev for header (part_customer) */
+  /** Customer abbrev (links to ms_cust.cust_short_name for Check Sheet formal name) */
   app.patch("/api/admin/parts/:partNo/customer", async (req, res) => {
     const partNo = normalizePartNo(req.params.partNo);
     const formatId = Number(req.query.formatId);
@@ -1054,8 +1188,11 @@ function registerAdminRoutes(app, sql, getPool) {
         await pool.request()
           .input("formatId", sql.Int, formatId)
           .input("partNo", sql.NVarChar(100), partNo)
-          .query(`DELETE FROM dbo.part_customer WHERE format_id = @formatId AND part_no = @partNo`);
-        return res.json({ ok: true, customerAbbrev: null });
+          .query(`
+            DELETE FROM dbo.part_customer
+            WHERE format_id = @formatId AND ${sqlNormalizedPartNoExpr("part_customer")} = @partNo
+          `);
+        return res.json({ ok: true, customerAbbrev: null, customerName: null });
       }
       const a = abbrev.slice(0, 50);
       await pool.request()
@@ -1065,14 +1202,15 @@ function registerAdminRoutes(app, sql, getPool) {
         .query(`
           MERGE dbo.part_customer AS t
           USING (SELECT @formatId AS format_id, @partNo AS part_no, @abbrev AS customer_abbrev) AS s
-          ON t.format_id = s.format_id AND t.part_no = s.part_no
+          ON t.format_id = s.format_id AND ${sqlNormalizedPartNoExpr("t")} = s.part_no
           WHEN MATCHED THEN
             UPDATE SET customer_abbrev = s.customer_abbrev, active_flag = 1, updated_at = SYSDATETIME()
           WHEN NOT MATCHED THEN
             INSERT (format_id, part_no, customer_abbrev, active_flag)
             VALUES (s.format_id, s.part_no, s.customer_abbrev, 1);
         `);
-      res.json({ ok: true, customerAbbrev: a });
+      const customerName = await resolveCustomerNameFromAbbrev(pool, a);
+      res.json({ ok: true, customerAbbrev: a, customerName });
     } catch (e) {
       res.status(500).json({ message: e.message });
     }
@@ -1290,6 +1428,11 @@ function registerAdminRoutes(app, sql, getPool) {
     return String(input || "").trim().slice(0, 100);
   }
 
+  function normalizeLoginId(input) {
+    if (input == null) return null;
+    return String(input).trim().slice(0, 100);
+  }
+
   async function nextPicDisplayOrder(pool) {
     const rs = await pool.request().query(`
       IF OBJECT_ID('dbo.pic_master', 'U') IS NULL SELECT 1 AS n
@@ -1307,10 +1450,26 @@ function registerAdminRoutes(app, sql, getPool) {
         BEGIN
           THROW 50001, 'pic_master table not found. Run sql/333_pic_master.sql first.', 1;
         END
-        SELECT pic_master_id AS picMasterId, pic_no AS picNo, pic_name AS picName,
-               display_order AS displayOrder, active_flag AS activeFlag
-        FROM dbo.pic_master
-        ORDER BY display_order, pic_no
+        IF COL_LENGTH('dbo.pic_master', 'check_sheet_flag') IS NULL
+          SELECT pic_master_id AS picMasterId, pic_no AS picNo, pic_name AS picName,
+                 display_order AS displayOrder, active_flag AS activeFlag,
+                 CAST(1 AS BIT) AS checkSheetFlag,
+                 CASE WHEN COL_LENGTH('dbo.pic_master', 'master_flag') IS NULL
+                   THEN CAST(0 AS BIT) ELSE master_flag END AS masterFlag,
+                 CASE WHEN COL_LENGTH('dbo.pic_master', 'login_id') IS NULL
+                   THEN CAST(N'' AS NVARCHAR(100)) ELSE login_id END AS loginId
+          FROM dbo.pic_master
+          ORDER BY display_order, pic_no;
+        ELSE
+          SELECT pic_master_id AS picMasterId, pic_no AS picNo, pic_name AS picName,
+                 display_order AS displayOrder, active_flag AS activeFlag,
+                 check_sheet_flag AS checkSheetFlag,
+                 CASE WHEN COL_LENGTH('dbo.pic_master', 'master_flag') IS NULL
+                   THEN CAST(0 AS BIT) ELSE master_flag END AS masterFlag,
+                 CASE WHEN COL_LENGTH('dbo.pic_master', 'login_id') IS NULL
+                   THEN CAST(N'' AS NVARCHAR(100)) ELSE login_id END AS loginId
+          FROM dbo.pic_master
+          ORDER BY display_order, pic_no;
       `);
       res.json(rs.recordset);
     } catch (e) {
@@ -1319,11 +1478,15 @@ function registerAdminRoutes(app, sql, getPool) {
   });
 
   app.post("/api/admin/pics", async (req, res) => {
-    const { picNo, picName, displayOrder } = req.body || {};
+    const { picNo, picName, displayOrder, checkSheetFlag, masterFlag, loginId } = req.body || {};
     const no = normalizePicNo(picNo);
     const name = String(picName || "").trim().slice(0, 200);
+    const lid = loginId != null ? normalizeLoginId(loginId) : "";
     if (!no || !name) {
       return res.status(400).json({ message: "picNo and picName are required" });
+    }
+    if (lid == null) {
+      return res.status(400).json({ message: "loginId is invalid" });
     }
     try {
       const pool = await getPool();
@@ -1332,20 +1495,54 @@ function registerAdminRoutes(app, sql, getPool) {
         return res.status(400).json({ message: "displayOrder must be an integer >= 0" });
       }
       if (ord == null) ord = await nextPicDisplayOrder(pool);
+      const csFlag = checkSheetFlag != null ? !!checkSheetFlag : false;
+      const mFlag = masterFlag != null ? !!masterFlag : false;
       await pool.request()
         .input("picNo", sql.NVarChar(100), no)
         .input("picName", sql.NVarChar(200), name)
         .input("displayOrder", sql.Int, ord)
+        .input("checkSheetFlag", sql.Bit, csFlag)
+        .input("masterFlag", sql.Bit, mFlag)
+        .input("loginId", sql.NVarChar(100), lid)
         .query(`
           IF OBJECT_ID('dbo.pic_master', 'U') IS NULL
           BEGIN
             THROW 50001, 'pic_master table not found. Run sql/333_pic_master.sql first.', 1;
           END
-          INSERT INTO dbo.pic_master (pic_no, pic_name, display_order)
-          VALUES (@picNo, @picName, @displayOrder)
+          IF COL_LENGTH('dbo.pic_master', 'check_sheet_flag') IS NULL
+            AND COL_LENGTH('dbo.pic_master', 'master_flag') IS NULL
+          BEGIN
+            INSERT INTO dbo.pic_master (pic_no, pic_name, display_order)
+            VALUES (@picNo, @picName, @displayOrder);
+          END
+          ELSE IF COL_LENGTH('dbo.pic_master', 'master_flag') IS NULL
+          BEGIN
+            INSERT INTO dbo.pic_master (pic_no, pic_name, display_order, check_sheet_flag)
+            VALUES (@picNo, @picName, @displayOrder, @checkSheetFlag);
+          END
+          ELSE IF COL_LENGTH('dbo.pic_master', 'check_sheet_flag') IS NULL
+          BEGIN
+            INSERT INTO dbo.pic_master (pic_no, pic_name, display_order, master_flag)
+            VALUES (@picNo, @picName, @displayOrder, @masterFlag);
+          END
+          ELSE IF COL_LENGTH('dbo.pic_master', 'login_id') IS NULL
+          BEGIN
+            INSERT INTO dbo.pic_master (pic_no, pic_name, display_order, check_sheet_flag, master_flag)
+            VALUES (@picNo, @picName, @displayOrder, @checkSheetFlag, @masterFlag);
+          END
+          ELSE
+          BEGIN
+            INSERT INTO dbo.pic_master (pic_no, pic_name, display_order, check_sheet_flag, master_flag, login_id)
+            VALUES (@picNo, @picName, @displayOrder, @checkSheetFlag, @masterFlag, @loginId);
+          END
         `);
       res.status(201).json({ ok: true, displayOrder: ord });
     } catch (e) {
+      if (isPicMasterLoginIdUniqueViolation(e)) {
+        return res.status(409).json({
+          message: lid ? `この Login ID は既に登録されています: "${lid}"` : "この Login ID は既に登録されています。"
+        });
+      }
       if (isPicMasterUniqueViolation(e)) {
         return res.status(409).json({
           message: `この PIC No は既に登録されています: "${no}"`
@@ -1357,13 +1554,16 @@ function registerAdminRoutes(app, sql, getPool) {
 
   app.patch("/api/admin/pics/:picMasterId", async (req, res) => {
     const id = Number(req.params.picMasterId);
-    const { picNo, picName, displayOrder, activeFlag } = req.body || {};
+    const { picNo, picName, displayOrder, activeFlag, checkSheetFlag, masterFlag, loginId } = req.body || {};
     if (!id) return res.status(400).json({ message: "invalid picMasterId" });
     const hasNo = picNo != null;
     const hasName = picName != null;
     const hasOrder = displayOrder != null && String(displayOrder).trim() !== "";
     const hasActive = activeFlag != null;
-    if (!hasNo && !hasName && !hasOrder && !hasActive) {
+    const hasCheckSheet = checkSheetFlag != null;
+    const hasMaster = masterFlag != null;
+    const hasLoginId = loginId != null;
+    if (!hasNo && !hasName && !hasOrder && !hasActive && !hasCheckSheet && !hasMaster && !hasLoginId) {
       return res.status(400).json({ message: "nothing to update" });
     }
     let ordNum = null;
@@ -1397,10 +1597,36 @@ function registerAdminRoutes(app, sql, getPool) {
         reqSql.input("activeFlag", sql.Bit, !!activeFlag);
         sets.push("active_flag = @activeFlag");
       }
+      if (hasCheckSheet) {
+        reqSql.input("checkSheetFlag", sql.Bit, !!checkSheetFlag);
+        sets.push("check_sheet_flag = @checkSheetFlag");
+      }
+      if (hasMaster) {
+        reqSql.input("masterFlag", sql.Bit, !!masterFlag);
+        sets.push("master_flag = @masterFlag");
+      }
+      if (hasLoginId) {
+        const lid = normalizeLoginId(loginId);
+        if (lid == null) return res.status(400).json({ message: "loginId is invalid" });
+        reqSql.input("loginId", sql.NVarChar(100), lid);
+        sets.push("login_id = @loginId");
+      }
       const rs = await reqSql.query(`
         IF OBJECT_ID('dbo.pic_master', 'U') IS NULL
         BEGIN
           THROW 50001, 'pic_master table not found. Run sql/333_pic_master.sql first.', 1;
+        END
+        IF COL_LENGTH('dbo.pic_master', 'check_sheet_flag') IS NULL AND (${hasCheckSheet ? 1 : 0}) = 1
+        BEGIN
+          THROW 50002, 'check_sheet_flag column not found. Run sql/334_pic_master_check_sheet_flag.sql first.', 1;
+        END
+        IF COL_LENGTH('dbo.pic_master', 'master_flag') IS NULL AND (${hasMaster ? 1 : 0}) = 1
+        BEGIN
+          THROW 50003, 'master_flag column not found. Run sql/335_pic_master_master_flag.sql first.', 1;
+        END
+        IF COL_LENGTH('dbo.pic_master', 'login_id') IS NULL AND (${hasLoginId ? 1 : 0}) = 1
+        BEGIN
+          THROW 50004, 'login_id column not found. Run sql/336_pic_master_login_id.sql first.', 1;
         END
         UPDATE dbo.pic_master SET ${sets.join(", ")}
         WHERE pic_master_id = @id;
@@ -1411,6 +1637,14 @@ function registerAdminRoutes(app, sql, getPool) {
       }
       res.json({ ok: true });
     } catch (e) {
+      if (isPicMasterLoginIdUniqueViolation(e)) {
+        const dupId = hasLoginId ? normalizeLoginId(loginId) : "";
+        return res.status(409).json({
+          message: dupId
+            ? `この Login ID は既に他の行で使用されています: "${dupId}"`
+            : "この Login ID は既に他の行で使用されています。"
+        });
+      }
       if (isPicMasterUniqueViolation(e)) {
         const dupNo = hasNo ? normalizePicNo(picNo) : "";
         return res.status(409).json({

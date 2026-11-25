@@ -1,0 +1,319 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>QC Check — PIC Master</title>
+  <link rel="stylesheet" href="/assets/app-nav.css" />
+  <link rel="stylesheet" href="/assets/pic-session.css" />
+  <style>
+    :root {
+      --bg: #f4f7fb;
+      --panel: #ffffff;
+      --line: #d7deea;
+      --text: #1b2538;
+      --muted: #5f6c83;
+      --accent: #0b63d8;
+    }
+    body { font-family: "Segoe UI", Arial, sans-serif; margin: 0; background: var(--bg); color: var(--text); }
+    .app-shell { max-width: 1240px; margin: 20px auto; padding: 0 16px 24px; }
+    .hero {
+      background: linear-gradient(120deg, #ffffff, #eef4ff);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 14px 18px;
+      box-shadow: 0 6px 22px rgba(12, 45, 96, 0.08);
+      margin-bottom: 14px;
+    }
+    .brand-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+    .brand-left { display: flex; align-items: center; gap: 12px; min-width: 0; }
+    .brand-logo { height: 42px; width: auto; }
+    h1 { font-size: 22px; margin: 0 0 6px; letter-spacing: 0.2px; }
+    .sub { color: var(--muted); font-size: 13px; margin: 0; }
+    a { color: var(--accent); }
+    .row { display: flex; gap: 12px; flex-wrap: wrap; align-items: flex-end; margin-bottom: 12px; }
+    label { display: block; font-size: 12px; color: #334160; margin-bottom: 4px; }
+    input {
+      padding: 7px 9px;
+      font-size: 14px;
+      box-sizing: border-box;
+      border: 1px solid #c9d4e8;
+      border-radius: 7px;
+      background: #fff;
+    }
+    input:focus {
+      outline: none;
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px rgba(11, 99, 216, 0.12);
+    }
+    button {
+      padding: 8px 14px;
+      cursor: pointer;
+      font-size: 13px;
+      border: 1px solid #0e57bb;
+      background: linear-gradient(180deg, #1a79ef, #0b63d8);
+      color: #fff;
+      border-radius: 8px;
+      font-weight: 600;
+      transition: transform 0.08s ease, box-shadow 0.12s ease, opacity 0.15s ease;
+    }
+    button:active { transform: translateY(1px) scale(0.985); }
+    button:hover { background: linear-gradient(180deg, #0f6de2, #0958c3); }
+    button.busy {
+      opacity: 0.88;
+      cursor: wait;
+      pointer-events: none;
+      box-shadow: 0 0 0 2px rgba(11, 99, 216, 0.2);
+    }
+    button.pressed-flash { box-shadow: 0 0 0 3px rgba(11, 99, 216, 0.28); }
+    table { border-collapse: collapse; width: 100%; font-size: 13px; margin-top: 8px; background: #fff; }
+    th, td { border: 1px solid #d5deec; padding: 6px 8px; text-align: left; }
+    th { background: #ecf2fd; color: #2d3d5a; }
+    #picTable th:nth-child(5),
+    #picTable th:nth-child(6),
+    #picTable th:nth-child(7),
+    #picTable td:nth-child(5),
+    #picTable td:nth-child(6),
+    #picTable td:nth-child(7) {
+      text-align: center;
+      width: 88px;
+    }
+    table td.row-actions {
+      white-space: nowrap;
+      vertical-align: middle;
+      line-height: 1;
+    }
+    table td.row-actions button {
+      padding: 6px 12px;
+      font-size: 13px;
+      line-height: 1.25;
+      min-height: 32px;
+      box-sizing: border-box;
+    }
+    table td.row-actions button + button { margin-left: 6px; }
+    .muted { color: var(--muted); font-size: 12px; }
+    .panel {
+      border: 1px solid var(--line);
+      background: var(--panel);
+      padding: 12px;
+      margin-top: 0;
+      border-radius: 10px;
+      box-shadow: 0 3px 12px rgba(20, 46, 89, 0.05);
+    }
+    .panel h2 { margin: 0 0 10px; font-size: 16px; }
+    .err { color: #b00; font-size: 13px; margin-top: 8px; white-space: pre-wrap; }
+    .btn-del { background: linear-gradient(180deg, #d95c5c, #bf3f3f); border-color: #9d2f2f; color: #fff; }
+    .page-footer {
+      margin-top: 16px;
+      padding: 10px 12px;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: #f7faff;
+      color: var(--muted);
+      font-size: 12px;
+    }
+    @media (max-width: 900px) { .brand-logo { height: 36px; } }
+  </style>
+</head>
+<body data-pic-login-required="true" data-pic-require-master="true" class="pic-login-pending">
+  <div class="app-shell">
+    <div class="hero">
+      <div class="brand-row">
+        <div class="brand-left">
+          <img src="/assets/q-finder-logo.png" alt="Q-Finder" class="brand-logo" />
+          <div>
+            <h1>PIC Master</h1>
+          </div>
+        </div>
+        <p class="sub"><span data-app-nav data-nav-current="pic"></span></p>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2>PIC master</h2>
+      <p class="muted">Sign-in uses Login ID (blank allowed for one bootstrap row). Check Sheet PIC dropdown uses PIC No. Master pages require Master + Active.</p>
+      <div id="picMsg" class="err" style="display:none;"></div>
+      <table id="picTable">
+        <thead><tr><th>PIC No</th><th>PIC name</th><th>Login ID</th><th>Order</th><th>Check Sheet</th><th>Master</th><th>Active</th><th></th></tr></thead>
+        <tbody></tbody>
+      </table>
+      <div class="row" style="margin-top:8px;">
+        <div><label>New PIC no</label><input id="newPicNo" placeholder="e.g. JD01" style="width:120px;" maxlength="100" /></div>
+        <div><label>New PIC name</label><input id="newPicName" placeholder="e.g. John Doe" style="width:220px;" maxlength="200" /></div>
+        <div><label>New Login ID</label><input id="newPicLoginId" placeholder="blank = default login" style="width:140px;" maxlength="100" /></div>
+        <div><label>Check Sheet</label><input id="newPicCheckSheet" type="checkbox" title="Show in Check Sheet PIC dropdown" /></div>
+        <div><label>Master</label><input id="newPicMaster" type="checkbox" title="Allow access to Master pages" /></div>
+        <button type="button" id="btnAddPic">Add PIC</button>
+        <button type="button" id="btnReloadPics">Reload PICs</button>
+      </div>
+    </div>
+
+    <div class="page-footer">
+      Q-Finder v1.0 powered by PT.BAHTERA HISISTEM INDONESIA
+    </div>
+  </div>
+
+  <script src="/assets/pic-session.js"></script>
+  <script src="/assets/app-nav.js"></script>
+  <script>
+    let picRows = [];
+
+    function showErr(elId, msg) {
+      const el = document.getElementById(elId);
+      el.style.display = msg ? "block" : "none";
+      el.textContent = msg || "";
+    }
+
+    function escapeHtml(s) {
+      return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");
+    }
+
+    function flashButtonPress(btn) {
+      if (!btn) return;
+      btn.classList.add("pressed-flash");
+      setTimeout(() => btn.classList.remove("pressed-flash"), 260);
+    }
+
+    async function runActionWithButtonFeedback(buttonOrId, action) {
+      const btn = typeof buttonOrId === "string" ? document.getElementById(buttonOrId) : buttonOrId;
+      if (!btn || btn.dataset.busy === "1") return;
+      btn.dataset.busy = "1";
+      btn.classList.add("busy");
+      flashButtonPress(btn);
+      btn.disabled = true;
+      try {
+        await action();
+      } finally {
+        btn.dataset.busy = "0";
+        btn.disabled = false;
+        btn.classList.remove("busy");
+      }
+    }
+
+    async function loadPics() {
+      showErr("picMsg", "");
+      const res = await fetch("/api/admin/pics");
+      const data = await res.json().catch(() => ([]));
+      if (!res.ok) {
+        picRows = [];
+        renderPicTable();
+        showErr("picMsg", data.message || JSON.stringify(data));
+        return;
+      }
+      picRows = Array.isArray(data) ? data : [];
+      renderPicTable();
+    }
+
+    function renderPicTable() {
+      const tb = document.querySelector("#picTable tbody");
+      if (!tb) return;
+      tb.innerHTML = picRows.map((p) => {
+        const id = Number(p.picMasterId);
+        const noEsc = escapeHtml(String(p.picNo || ""));
+        const nameEsc = escapeHtml(String(p.picName || ""));
+        const loginEsc = escapeHtml(String(p.loginId ?? ""));
+        return `<tr data-pid="${id}">
+          <td><input class="picm-no" value="${noEsc}" style="width:100%;max-width:140px;" maxlength="100" /></td>
+          <td><input class="picm-name" value="${nameEsc}" style="width:100%;max-width:260px;" maxlength="200" /></td>
+          <td><input class="picm-loginid" value="${loginEsc}" style="width:100%;max-width:140px;" maxlength="100" placeholder="blank OK" /></td>
+          <td><input class="picm-ord" type="number" min="0" step="1" value="${Number(p.displayOrder) || 0}" style="width:72px;" /></td>
+          <td><input class="picm-cs" type="checkbox" ${p.checkSheetFlag ? "checked" : ""} title="Show in Check Sheet PIC dropdown" /></td>
+          <td><input class="picm-master" type="checkbox" ${p.masterFlag ? "checked" : ""} title="Allow access to Master pages" /></td>
+          <td><input class="picm-act" type="checkbox" ${p.activeFlag ? "checked" : ""} /></td>
+          <td class="row-actions">
+            <button type="button" class="btn-picm-save">Save</button>
+            <button type="button" class="btn-picm-del btn-del">Delete</button>
+          </td>
+        </tr>`;
+      }).join("");
+      tb.querySelectorAll(".btn-picm-save").forEach((btn) => {
+        btn.onclick = () => {
+          const tr = btn.closest("tr");
+          if (!tr) return;
+          runActionWithButtonFeedback(btn, async () => {
+            const pid = Number(tr.dataset.pid);
+            const picNo = tr.querySelector(".picm-no")?.value ?? "";
+            const picName = tr.querySelector(".picm-name")?.value ?? "";
+            const loginId = tr.querySelector(".picm-loginid")?.value ?? "";
+            const displayOrder = tr.querySelector(".picm-ord")?.value ?? "";
+            const checkSheetFlag = !!tr.querySelector(".picm-cs")?.checked;
+            const masterFlag = !!tr.querySelector(".picm-master")?.checked;
+            const activeFlag = !!tr.querySelector(".picm-act")?.checked;
+            const res = await fetch(`/api/admin/pics/${encodeURIComponent(pid)}`, {
+              method: "PATCH",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ picNo, picName, loginId, displayOrder, checkSheetFlag, masterFlag, activeFlag })
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) {
+              showErr("picMsg", data.message || res.status);
+              return;
+            }
+            await loadPics();
+          });
+        };
+      });
+      tb.querySelectorAll(".btn-picm-del").forEach((btn) => {
+        btn.onclick = () => {
+          const tr = btn.closest("tr");
+          if (!tr) return;
+          const pid = Number(tr.dataset.pid);
+          if (!pid || !window.confirm("Delete this PIC row?")) return;
+          runActionWithButtonFeedback(btn, async () => {
+            const res = await fetch(`/api/admin/pics/${encodeURIComponent(pid)}`, { method: "DELETE" });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) {
+              showErr("picMsg", data.message || res.status);
+              return;
+            }
+            await loadPics();
+          });
+        };
+      });
+    }
+
+    document.getElementById("btnReloadPics").onclick = () => {
+      runActionWithButtonFeedback("btnReloadPics", loadPics);
+    };
+
+    document.getElementById("btnAddPic").onclick = () => {
+      runActionWithButtonFeedback("btnAddPic", async () => {
+        const picNo = document.getElementById("newPicNo").value.trim();
+        const picName = document.getElementById("newPicName").value.trim();
+        const loginId = document.getElementById("newPicLoginId").value;
+        const checkSheetFlag = !!document.getElementById("newPicCheckSheet").checked;
+        const masterFlag = !!document.getElementById("newPicMaster").checked;
+        if (!picNo || !picName) {
+          showErr("picMsg", "PIC no and PIC name are required.");
+          return;
+        }
+        const res = await fetch("/api/admin/pics", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ picNo, picName, loginId, checkSheetFlag, masterFlag })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          showErr("picMsg", data.message || res.status);
+          return;
+        }
+        document.getElementById("newPicNo").value = "";
+        document.getElementById("newPicName").value = "";
+        document.getElementById("newPicLoginId").value = "";
+        document.getElementById("newPicCheckSheet").checked = false;
+        document.getElementById("newPicMaster").checked = false;
+        await loadPics();
+      });
+    };
+
+    function startPicMasterPage() {
+      loadPics();
+    }
+    if (document.body.classList.contains("pic-login-pending")) {
+      window.addEventListener("pic-session-ready", startPicMasterPage, { once: true });
+    } else {
+      startPicMasterPage();
+    }
+  </script>
+</body>
+</html>
