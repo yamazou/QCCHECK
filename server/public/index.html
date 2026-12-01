@@ -1764,7 +1764,7 @@
                     ${SHEET_CHECK_CODES.map((code) => `
                       <td class="check-col ${isCheckValueAlert(ck[code], checkRules[code]) ? "check-alert-cell" : ""}">
                         ${checkInputModes[code] === "NUMERIC"
-                          ? `<input type="text" inputmode="decimal" data-i="${rowIdx}" data-k="check_${code}" value="${ck[code] || (isTrailingBlank ? getNumericCheckDefault(checkRules[code]) : "")}" aria-label="Check ${code} value">`
+                          ? `<input type="text" inputmode="decimal" data-i="${rowIdx}" data-k="check_${code}" value="${ck[code] || ""}" aria-label="Check ${code} value">`
                           : `<select data-i="${rowIdx}" data-k="check_${code}" aria-label="Check ${code}">
                               <option value="" ${ck[code] === "" ? "selected" : ""}></option>
                               <option value="OK" ${ck[code] === "OK" ? "selected" : ""}>OK</option>
@@ -1873,6 +1873,9 @@
       const wrap = document.getElementById("tableWrap");
       const checkRules = getCheckRulesForSelectedProcess();
       syncTimeInputsFromTableWrapToState();
+      const recordWasBlank = rows
+        .slice(start, start + ROWS_PER_RECORD)
+        .every((r) => !rowHasSheetData(r));
       for (let j = start; j < start + ROWS_PER_RECORD && j < rows.length; j++) {
         const r = rows[j];
         ensureRowChecks(r);
@@ -1886,6 +1889,8 @@
           }
         }
       }
+      // Blank record: numeric cells were empty on screen, so start them at the Min/Max midpoint.
+      if (recordWasBlank) fillNumericCheckDefaultsForRecord(rows, start, checkRules);
       ensureTrailingBlankRecord(rows);
       renderTable({ skipDomSync: true });
     }
